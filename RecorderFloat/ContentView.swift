@@ -1,0 +1,132 @@
+import SwiftUI
+import UIKit
+
+struct SampleBufferRepresentable: UIViewRepresentable {
+    let onReady: (SampleBufferView) -> Void
+
+    func makeUIView(context: Context) -> SampleBufferView {
+        let v = SampleBufferView()
+        onReady(v)
+        return v
+    }
+
+    func updateUIView(_ uiView: SampleBufferView, context: Context) {}
+}
+
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 14) {
+                        Button {
+                            if model.isRecording { model.stop() } else { model.start() }
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(model.isRecording ? Color.red : Color.accentColor)
+                                    .frame(width: 96, height: 96)
+                                Image(systemName: model.isRecording ? "stop.fill" : "mic.fill")
+                                    .font(.system(size: 34, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.busy)
+
+                        Text(model.isRecording ? "录音中 " + timeText : model.status)
+                            .font(.subheadline)
+                            .foregroundStyle(model.isRecording ? .red : .secondary)
+                        if model.busy { ProgressView() }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                } footer: {
+                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；点小窗里的 ⏸ 就能结束并把文字放进剪贴板。")
+                }
+
+                Section {
+                    if model.result.isEmpty {
+                        Text("（还没有结果）").foregroundStyle(.secondary)
+                    } else {
+                        Text(model.result).textSelection(.enabled)
+                        Button("再复制一次") {
+                            UIPasteboard.general.string = model.result
+                            model.status = "已复制到剪贴板"
+                        }
+                    }
+                } header: {
+                    Text("识别结果")
+                }
+
+                Section {
+                    TextField("http://192.168.1.253:8080", text: $model.baseURL)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    TextField("Token（没开鉴权留空）", text: $model.token)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    TextField("语言，如 zh；留空自动", text: $model.language)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    Button("保存") { model.saveConfig() }
+                } header: {
+                    Text("网关")
+                } footer: {
+                    Text("只填主机和端口，路径会自动补成 /v1/audio/transcriptions。")
+                }
+
+                Section {
+                    Text("1. 快捷指令里加一个「打开 URL」动作，URL 填 recorderfloat://start。")
+                    Text("2. 想绑定到轻点背面：设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → 选这个快捷指令。")
+                    Text("3. 触发后 App 会弹一下并开始录音，画中画小窗出现后就可以切回原来的 App。")
+                    Text("4. 点小窗的 ⏸ 结束，识别结果自动进剪贴板，回到输入框粘贴即可。")
+                } header: {
+                    Text("怎么用")
+                }
+
+                Section {
+                    ScrollView {
+                        Text(model.logText.isEmpty ? Log.read() : model.logText)
+                            .font(.system(size: 10, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(height: 150)
+                    HStack {
+                        Button("刷新") { model.refreshLog() }
+                        Button("复制日志") { UIPasteboard.general.string = Log.read() }
+                        Button("清空") { Log.clear(); model.refreshLog() }
+                    }
+                } header: {
+                    Text("日志")
+                }
+            }
+            .navigationTitle("悬浮录音")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("取消") { model.cancel() }
+                        .disabled(!model.isRecording)
+                }
+            }
+            .background(
+                // 承载 PiP 画面的图层，必须真的挂在视图层级里，否则 PiP 起不来
+                SampleBufferRepresentable { view in
+                    model.attachPiPView(view)
+                }
+                .frame(width: 44, height: 25)
+                .opacity(0.02)
+                .allowsHitTesting(false)
+            )
+            .onAppear { model.refreshLog() }
+        }
+    }
+
+    private var timeText: String {
+        let s = Int(model.elapsed)
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+}

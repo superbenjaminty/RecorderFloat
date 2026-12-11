@@ -1,0 +1,52 @@
+name: build-ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境信息
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: 安装 xcodegen
+        run: brew install xcodegen
+
+      - name: 生成工程
+        run: xcodegen generate --spec project.yml
+
+      - name: 编译（真机 arm64，免签）
+        run: |
+          xcodebuild \
+            -project RecorderFloat.xcodeproj \
+            -scheme RecorderFloat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打包 ipa（ad-hoc 签名，巨魔安装时会再签一次）
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "app=$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          codesign --force --sign - --timestamp=none "out/Payload/$(basename "$APP")"
+          cd out && zip -qry ../RecorderFloat.ipa Payload && cd ..
+          ls -lh RecorderFloat.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RecorderFloat-ipa
+          path: RecorderFloat.ipa

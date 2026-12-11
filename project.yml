@@ -1,0 +1,46 @@
+name: RecorderFloat
+
+options:
+  bundleIdPrefix: com.recorderfloat
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  RecorderFloat:
+    type: application
+    platform: iOS
+    sources:
+      - path: RecorderFloat
+      - path: Shared
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: 悬浮录音
+        CFBundleName: RecorderFloat
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: 用于录音并转写成文字。
+        UIBackgroundModes:
+          - audio
+        CFBundleURLTypes:
+          - CFBundleURLName: com.recorderfloat.app
+            CFBundleURLSchemes:
+              - recorderfloat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.recorderfloat.app
+    scheme:
+      testTargets: []
