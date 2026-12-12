@@ -647,7 +647,7 @@ final class AppModel: ObservableObject {
         case "/wait":
             // 长轮询：挂住这条连接，等转写完成直接把文字返回给快捷指令。
             // 快捷指令侧就只剩「获取 URL 内容 → 拷贝到剪贴板」两步，不用变量、不用循环。
-            let deadline = Date().addingTimeInterval(45)
+            let deadline = Date().addingTimeInterval(25)
             var text = ""
             while Date() < deadline {
                 let snap = DispatchQueue.main.sync { (self.phase, self.result) }

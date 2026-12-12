@@ -141,6 +141,11 @@ static const CGFloat kBallSize = 62.0;
         if (!cmd.length) return;
         RFHudLog([NSString stringWithFormat:@"本地接口命令 %@", cmd]);
         if ([cmd isEqualToString:@"start"]) {
+            // 上次 stop 可能没送到，状态卡在 rec；实际没在录就先复位
+            if ([_state isEqualToString:@"rec"] && !_hudRecording && ![[RFRecorder shared] isRecording]) {
+                RFHudLog(@"命令 start：状态卡在 rec 但实际没在录，复位为 idle");
+                [self applyState:@"idle"];
+            }
             RFHudLog(@"命令 start：开始调用 onTap");
             [self onTap];
             RFHudLog(@"命令 start：onTap 已返回");

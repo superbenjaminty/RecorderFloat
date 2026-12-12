@@ -46,7 +46,10 @@ final class LocalServer {
         while running {
             let client = accept(fd, nil, nil)
             if client < 0 { continue }
-            serve(client)
+            // 每个连接独立处理：/wait 会长时间挂住，不能拖累后面的 /start
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.serve(client)
+            }
         }
     }
 
