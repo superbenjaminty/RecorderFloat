@@ -166,10 +166,11 @@ BOOL RFHUDIsRunning(void)
     if (pid <= 0) return NO;
     double ts = parts.count > 1 ? [parts[1] doubleValue] : 0;
     double age = [[NSDate date] timeIntervalSince1970] - ts;
-    BOOL alive = (kill(pid, 0) == 0) && (ts <= 0 || age < 30);
-    if (!alive) {
-        RFHudLog([NSString stringWithFormat:@"HUD 心跳失效 pid=%d age=%.0fs", pid, age]);
-    }
+    // 不查 kill(pid,0)：App 是普通用户，对 root 的 HUD 恒返回 EPERM，会误判成"已死"，
+    // 结果是每次 /start 都多 spawn 一个球。只用心跳年龄判断。
+    (void)pid;
+    BOOL alive = (ts > 0 && age < 30);
+    RFHudLog([NSString stringWithFormat:@"HUD 存活判断 alive=%d age=%.0fs", alive, age]);
     return alive;
 }
 

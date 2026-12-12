@@ -147,7 +147,7 @@ final class AppModel: ObservableObject {
         Notifier.request()
         LocalServer.shared.handler = { [weak self] path in
             guard let self = self else { return ("text/plain", "") }
-            return DispatchQueue.main.sync { self.route(path) }
+            return self.route(path)
         }
         LocalServer.shared.start()
         bootHUD()
@@ -574,28 +574,35 @@ final class AppModel: ObservableObject {
 
     // MARK: - 快捷指令用的本地接口
 
+    /// 接口跑在 socket 队列上，UI 状态一律异步回主线程写，避免任何阻塞
+    private func setPhase(_ p: String, clearResult: Bool = false) {
+        DispatchQueue.main.async {
+            self.phase = p
+            if clearResult { self.result = "" }
+        }
+    }
+
     func route(_ path: String) -> (String, String) {
         let p = path.split(separator: "?").first.map(String.init) ?? path
         switch p {
         case "/start":
-            // 球如果已经没了就现拉一个，再把 start 发过去
+            Log.add("route /start 进入")
             let wasRunning = RFHUDIsRunning()
+            let hud = wasRunning ? hudOn : RFStartHUD()
             if !wasRunning {
-                hudOn = RFStartHUD()
-                Log.add("本地接口 /start：HUD 不在，重新拉起 \(hudOn)")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                Log.add("本地接口 /start：HUD 不在，重新拉起 \(hud)")
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.8) {
                     RFPostHUDCommand("start")
                 }
             } else {
                 RFPostHUDCommand("start")
             }
-            phase = "rec"
-            result = ""
-            Log.add("本地接口 /start")
+            setPhase("rec", clearResult: true)
+            Log.add("本地接口 /start 已派发")
             return ("text/plain", "start")
         case "/stop":
             RFPostHUDCommand("stop")
-            phase = "busy"
+            setPhase("busy")
             Log.add("本地接口 /stop")
             return ("text/plain", "stop")
         case "/status":
