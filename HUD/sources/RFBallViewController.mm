@@ -104,7 +104,7 @@ static const CGFloat kBallSize = 62.0;
 
     [self applyState:@"idle"];
 
-    __weak typeof(self) weakSelf = self;
+    __weak RFBallViewController *weakSelf = self;
     int token = 0;
     notify_register_dispatch(RFStatusNotify.UTF8String, &token, dispatch_get_main_queue(), ^(int t) {
         [weakSelf refreshFromStatus];
