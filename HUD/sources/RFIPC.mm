@@ -4,6 +4,8 @@
 //
 
 #import "RFIPC.h"
+#import <libproc.h>
+#import <dlfcn.h>
 #import <notify.h>
 #import <spawn.h>
 #import <signal.h>
@@ -146,11 +148,31 @@ BOOL RFHUDIsRunning(void)
     return kill(pid, 0) == 0;
 }
 
+// pid 文件可能是上次安装/上次运行留下的，必须确认那个 pid 真的是我们的 HUD，
+// 否则会误判"已经在跑"而永远不 spawn（表现就是悬浮球不出来）。
+static BOOL RFPidMatchesExe(pid_t pid, NSString *exe)
+{
+    char buf[4096] = {0};
+    int n = proc_pidpath(pid, buf, sizeof(buf));
+    if (n <= 0) return NO;
+    return [[NSString stringWithUTF8String:buf] isEqualToString:exe];
+}
+
 BOOL RFStartHUD(void)
 {
-    if (RFHUDIsRunning()) return YES;
-
     NSString *exe = RFExecutablePath();
+
+    if (RFHUDIsRunning()) {
+        NSString *pidString = RFReadFile(RFPIDFile);
+        pid_t old = (pid_t)[pidString intValue];
+        if (old > 0 && RFPidMatchesExe(old, exe)) {
+            RFHudLog([NSString stringWithFormat:@"HUD 已在运行 pid=%d，不重复启动", old]);
+            return YES;
+        }
+        RFHudLog([NSString stringWithFormat:@"pid 文件陈旧（pid=%d），清掉重开", old]);
+        unlink(RFPIDFile.fileSystemRepresentation);
+    }
+
     const char *path = exe.fileSystemRepresentation;
 
     posix_spawnattr_t attr;
@@ -166,7 +188,7 @@ BOOL RFStartHUD(void)
     int rc = posix_spawn(&pid, path, NULL, &attr, (char **)args, environ);
     posix_spawnattr_destroy(&attr);
 
-    os_log(OS_LOG_DEFAULT, "[RF] spawn hud rc=%d pid=%d", rc, pid);
+    RFHudLog([NSString stringWithFormat:@"spawn HUD rc=%d pid=%d exe=%@", rc, pid, exe]);
     if (rc != 0) return NO;
     return YES;
 }

@@ -85,11 +85,13 @@ enum RFPath {
 
     static var cacheRoot: String {
         if let r = _cacheRoot { return r }
-        var candidates: [String] = []
-        if let c = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path {
+        // 必须是 App 与 HUD 都能写、且是同一个目录：优先全局 Caches，
+        // 只有沙盒身份（写不了全局）才退回自己容器的 Caches。
+        var candidates: [String] = ["/var/mobile/Library/Caches"]
+        if let c = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path,
+           !candidates.contains(c) {
             candidates.append(c)
         }
-        candidates.append("/var/mobile/Library/Caches")
         for c in candidates {
             try? FileManager.default.createDirectory(atPath: c, withIntermediateDirectories: true)
             if probeWrite(c + "/.rfprobe") {

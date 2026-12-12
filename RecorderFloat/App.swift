@@ -272,6 +272,7 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        Log.add("IPC 目录 \(RFPath.cacheRoot)")
         hudOn = RFStartHUD()
         Log.add("HUD 启动 \(hudOn)")
         if cmdToken == 0 {
