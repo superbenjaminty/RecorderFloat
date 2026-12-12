@@ -74,6 +74,9 @@ struct ContentView: View {
                     Button("测试网关（看哪条路径通）") {
                         model.probeGateway()
                     }
+                    Button("读剪贴板（诊断）") {
+                        model.readClipboard()
+                    }
                     Button("复制全部日志") {
                         UIPasteboard.general.string = model.logText
                     }

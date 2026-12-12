@@ -432,7 +432,14 @@ final class AppModel: ObservableObject {
                 let text = try await SpeechClient.transcribe(audioFile: audio, timeout: 25)
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 result = trimmed
-                UIPasteboard.general.string = trimmed
+                let pb = UIPasteboard.general
+                let before = pb.changeCount
+                pb.string = trimmed
+                let readBack = pb.string?.count ?? -1
+                Log.add("剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack)（原文字 \(trimmed.count) 字）")
+                if readBack != trimmed.count {
+                    Log.add("剪贴板回读不一致：别的 App 很可能粘不到")
+                }
                 status = "已复制到剪贴板"
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
@@ -460,6 +467,16 @@ final class AppModel: ObservableObject {
     func saveConfig() {
         Cfg.save(baseURL: baseURL, token: token, language: language)
         status = "已保存网关设置"
+    }
+
+    /// 诊断：当场读一次系统剪贴板，看别的 App 能不能看到
+    func readClipboard() {
+        let pb = UIPasteboard.general
+        let text = pb.string ?? ""
+        let msg = "剪贴板诊断：items=\(pb.numberOfItems) changeCount=\(pb.changeCount) 长度=\(text.count) 内容前 20 字=\(text.prefix(20))"
+        status = "剪贴板 \(text.count) 字"
+        logText = msg + "\n" + Log.read()
+        Log.add(msg)
     }
 
     func refreshLog() {
