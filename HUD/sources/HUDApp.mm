@@ -135,6 +135,9 @@ int main(int argc, char *argv[])
 
         // ===== HUD 模式 =====
         pid_t pid = getpid();
+        // 脱离 App 的进程组：App 被系统回收时不要连带把球带走
+        setsid();
+        RFHudLog([NSString stringWithFormat:@"HUD 模式启动 pid=%d uid=%d ppid=%d", pid, getuid(), getppid()]);
         RFWriteFile(RFHUDPidPath(), [NSString stringWithFormat:@"%d", pid]);
 
         [UIScreen initialize];

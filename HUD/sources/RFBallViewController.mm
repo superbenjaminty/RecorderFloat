@@ -124,9 +124,14 @@ static const CGFloat kBallSize = 62.0;
     });
 
     // 心跳：让 App 能判断"球还活着"，同时不再用 proc_pidpath（普通用户查不了 root 进程）
+    static int beat = 0;
     RFPostHUDHeartbeat();
-    [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) {
+    [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
         RFPostHUDHeartbeat();
+        beat++;
+        if (beat % 15 == 0) {
+            RFHudLog([NSString stringWithFormat:@"HUD 存活 pid=%d 第%d拍 state=%@", getpid(), beat, self->_state]);
+        }
     }];
 
     // 快捷指令（经本地接口）发来的 start / stop

@@ -143,6 +143,7 @@ final class AppModel: ObservableObject {
     @Published var hudOn = false
 
     init() {
+        Log.add("App 启动 pid=\(getpid()) uid=\(getuid())")
         Notifier.request()
         LocalServer.shared.handler = { [weak self] path in
             guard let self = self else { return ("text/plain", "") }
@@ -577,7 +578,17 @@ final class AppModel: ObservableObject {
         let p = path.split(separator: "?").first.map(String.init) ?? path
         switch p {
         case "/start":
-            RFPostHUDCommand("start")
+            // 球如果已经没了就现拉一个，再把 start 发过去
+            let wasRunning = RFHUDIsRunning()
+            if !wasRunning {
+                hudOn = RFStartHUD()
+                Log.add("本地接口 /start：HUD 不在，重新拉起 \(hudOn)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    RFPostHUDCommand("start")
+                }
+            } else {
+                RFPostHUDCommand("start")
+            }
             phase = "rec"
             result = ""
             Log.add("本地接口 /start")
