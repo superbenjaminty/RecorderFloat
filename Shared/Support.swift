@@ -7,11 +7,17 @@ enum Cfg {
     static let kLanguage = "language"
 
     /// 默认填用户网关上跑 diction-gw 的地址，可在 App 里改。
-    static let defaultBaseURL = "http://192.168.1.253:8080"
+    /// OECT 上的 diction 网关跑在 8082（8080 被 qBittorrent 占用）
+    static let defaultBaseURL = "http://192.168.1.253:8082"
 
     static var baseURL: String {
-        let v = UserDefaults.standard.string(forKey: kBaseURL) ?? ""
-        return v.isEmpty ? defaultBaseURL : v
+        var v = UserDefaults.standard.string(forKey: kBaseURL) ?? ""
+        // 旧版本默认过 8080（现在是 qBittorrent），自动迁到 8082
+        if v.isEmpty || v.contains(":8080") {
+            v = defaultBaseURL
+            UserDefaults.standard.set(v, forKey: kBaseURL)
+        }
+        return v
     }
 
     static var token: String { UserDefaults.standard.string(forKey: kToken) ?? "" }
@@ -121,15 +127,23 @@ enum SpeechClient {
         guard let root = apiRoot(Cfg.baseURL) else {
             throw SpeechError(message: "网关地址不可用")
         }
+        var candidates: [String] = [root + "/v1/audio/transcriptions", root + "/audio/transcriptions"]
+        // 同机 8090 是 ASR 本体，网关挂了也能兜底
+        if let alt = asrFallback(root) {
+            candidates.append(alt + "/v1/audio/transcriptions")
+        }
+
         var lastError = "未知错误"
-        for path in ["/v1/audio/transcriptions", "/audio/transcriptions"] {
+        for url in candidates {
             do {
-                return try await post(audioFile: audioFile, path: path, root: root, timeout: timeout)
+                let text = try await post(audioFile: audioFile, fullURL: url, timeout: timeout)
+                Log.add("用 \(url) 成功")
+                return text
             } catch {
                 lastError = error.localizedDescription
-                Log.add("路径 \(path) 失败：\(lastError)")
-                // 只有"路径不存在"才换下一条，鉴权/参数错误直接报出去
-                if !lastError.contains("404") { break }
+                Log.add("\(url) 失败：\(lastError)")
+                // 只有"路径不存在/端口不对"才换下一条
+                if !(lastError.contains("404") || lastError.contains("403")) { break }
             }
         }
         throw SpeechError(message: lastError)
@@ -151,8 +165,11 @@ enum SpeechClient {
         data.append(Data(count: bytes))
         try? data.write(to: tmp)
 
-        for path in ["/v1/audio/transcriptions", "/audio/transcriptions", "/v1/transcribe", "/transcribe"] {
-            guard let url = URL(string: root + path) else { continue }
+        var targets = ["/v1/audio/transcriptions", "/audio/transcriptions"].map { root + $0 }
+        if let alt = asrFallback(root) { targets.append(alt + "/v1/audio/transcriptions") }
+        for full in targets {
+            guard let url = URL(string: full) else { continue }
+            let path = full
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.timeoutInterval = 15
@@ -177,8 +194,15 @@ enum SpeechClient {
         return lines.joined(separator: "\n")
     }
 
-    private static func post(audioFile: URL, path: String, root: String, timeout: TimeInterval) async throws -> String {
-        guard let url = URL(string: root + path) else {
+    /// 从 http://host:port 推出 http://host:8090
+    private static func asrFallback(_ root: String) -> String? {
+        guard let u = URL(string: root), let host = u.host, let scheme = u.scheme else { return nil }
+        if u.port == 8090 { return nil }
+        return "\(scheme)://\(host):8090"
+    }
+
+    private static func post(audioFile: URL, fullURL: String, timeout: TimeInterval) async throws -> String {
+        guard let url = URL(string: fullURL) else {
             throw SpeechError(message: "网关地址不可用")
         }
 

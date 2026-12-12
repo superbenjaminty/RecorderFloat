@@ -96,7 +96,7 @@ struct ContentView: View {
                 }
 
                 Section {
-                    TextField("http://192.168.1.253:8080", text: $model.baseURL)
+                    TextField("http://192.168.1.253:8082", text: $model.baseURL)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
