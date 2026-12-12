@@ -22,6 +22,8 @@ targets:
       - path: RecorderFloat
       - path: Shared
       - path: HUD/sources
+        excludes:
+          - RFClipTool.m
     info:
       path: Support/Info.plist
       properties:
