@@ -4,6 +4,7 @@
 //
 
 #import "RFRecorder.h"
+#import "RFMedia.h"
 #import "RFIPC.h"
 #import <AVFoundation/AVFoundation.h>
 #import <sys/stat.h>
@@ -37,6 +38,10 @@
     if (_rec) return YES;
 
     NSError *e = nil;
+    // v6.4：录音前把别的 App 的媒体暂停，否则外放的音乐会被麦克风收进去
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        RFMediaSuspendIfPlaying();
+    });
     RFHudLog(@"录音1 准备 setCategory");
     AVAudioSession *s = [AVAudioSession sharedInstance];
     [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
@@ -193,6 +198,10 @@
     [[AVAudioSession sharedInstance] setActive:NO
                                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
                                         error:nil];
+    // v6.4：录完把刚才暂停的媒体恢复（不是咱暂停的就别动）
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        RFMediaResumeIfSuspended();
+    });
     return path;
 }
 
