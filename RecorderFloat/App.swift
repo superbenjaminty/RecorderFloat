@@ -584,7 +584,8 @@ final class AppModel: ObservableObject {
     private static func c_proc_pidpath(_ pid: Int32, _ buffer: UnsafeMutableRawPointer?, _ size: UInt32) -> Int32
 
     static func killStaleInstances() {
-        guard let selfPath = Bundle.main.executablePath else { return }
+        // 注意：重装 App 会换 bundle 容器 UUID，绝对路径天然对不上，
+        // 所以按"可执行文件相对路径"匹配，覆盖所有历史安装。
         let selfPid = getpid()
         let guess = c_proc_listallpids(nil, 0)
         guard guess > 0 else { return }
@@ -602,7 +603,7 @@ final class AppModel: ObservableObject {
             buf[0] = 0
             let r = buf.withUnsafeMutableBytes { c_proc_pidpath(p, $0.baseAddress, UInt32(4096)) }
             if r <= 0 { continue }
-            if String(cString: buf) != selfPath { continue }
+            if !String(cString: buf).hasSuffix("/RecorderFloat.app/RecorderFloat") { continue }
             if kill(p, SIGKILL) == 0 { killed.append(String(p)) }
         }
         if !killed.isEmpty {
