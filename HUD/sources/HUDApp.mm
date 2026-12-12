@@ -103,8 +103,10 @@ static void _HUDEventCallback(void *target, void *refcon, IOHIDServiceRef servic
 
 // root 权限能清理同类僵尸实例：老 App 死锁后会一直占着 8765，新 App 绑不上端口。
 // 只杀"可执行文件路径与本进程相同、且不是当前父进程"的进程。
-extern int proc_listallpids(void *buffer, int buffersize);
-extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+extern "C" {
+int proc_listallpids(void *buffer, int buffersize);
+int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+}
 
 static void RFKillStaleInstances(void)
 {
