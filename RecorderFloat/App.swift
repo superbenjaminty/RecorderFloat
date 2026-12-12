@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import UserNotifications
 
 @main
 struct RecorderFloatApp: App {
@@ -11,6 +12,22 @@ struct RecorderFloatApp: App {
                 .environmentObject(model)
                 .onOpenURL { url in model.handle(url: url) }
         }
+    }
+}
+
+/// 结果回执：你在别的 App 里，看不到悬浮录音的界面，靠一条横幅告诉你"已经复制好了"。
+enum Notifier {
+    static func request() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func post(_ title: String, _ body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 }
 
@@ -33,6 +50,7 @@ final class AppModel: ObservableObject {
     private var ticker: Timer?
 
     init() {
+        Notifier.request()
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
         }
@@ -47,7 +65,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self = self, self.isRecording else { return }
                 self.elapsed = self.engine.elapsed
-                self.pip.render(title: "正在录音", detail: Self.clock(self.engine.elapsed) + " · 点 ⏸ 结束")
+                self.pip.render(title: "正在录音", detail: Self.clock(self.engine.elapsed))
             }
         }
     }
@@ -133,9 +151,11 @@ final class AppModel: ObservableObject {
                 UIPasteboard.general.string = trimmed
                 status = "已复制到剪贴板"
                 Log.add("stt ok: \(trimmed.prefix(40))")
+                Notifier.post("已复制到剪贴板", String(trimmed.prefix(80)))
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
                 Log.add("stt FAIL \(error.localizedDescription)")
+                Notifier.post("识别失败", error.localizedDescription)
             }
             pip.stop()
         }

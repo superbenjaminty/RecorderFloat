@@ -24,6 +24,9 @@ final class PiPHost: NSObject {
     /// 用户在 PiP 上点了播放键（理论上不会发生，留着兜底）
     var onResumeRequested: (() -> Void)?
 
+    /// 关掉 PiP（✕ / 划走）是否等价于停止录音
+    var autoStopOnDismiss = true
+
     var isActive: Bool { controller?.isPictureInPictureActive ?? false }
 
     func attach(_ view: SampleBufferView) {
@@ -78,6 +81,7 @@ final class PiPHost: NSObject {
     }
 
     func stop() {
+        autoStopOnDismiss = false
         renderTimer?.invalidate()
         renderTimer = nil
         controller?.stopPictureInPicture()
@@ -101,7 +105,8 @@ final class PiPHost: NSObject {
     }
 
     private func makeFrame(title: String, detail: String?) -> CVPixelBuffer? {
-        let w = 480, h = 270
+        // 方图，PiP 窗口就是方的，圆球才有"球"的观感
+        let w = 480, h = 480
         var pb: CVPixelBuffer?
         let attrs: [CFString: Any] = [
             kCVPixelBufferCGImageCompatibilityKey: true,
@@ -122,7 +127,7 @@ final class PiPHost: NSObject {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
 
-        ctx.setFillColor(UIColor(white: 0.08, alpha: 1).cgColor)
+        ctx.setFillColor(UIColor(white: 0.07, alpha: 1).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
 
         // UIKit 的绘制坐标系是左上原点，翻转一下
@@ -130,20 +135,27 @@ final class PiPHost: NSObject {
         ctx.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(ctx)
 
-        let dot = CGRect(x: 26, y: 30, width: 16, height: 16)
-        UIColor.systemRed.setFill()
-        UIBezierPath(ovalIn: dot).fill()
+        let hot = !title.contains("结束")
+        let ball = CGRect(x: 90, y: 70, width: 300, height: 300)
+        (hot ? UIColor.systemRed : UIColor.systemOrange).setFill()
+        UIBezierPath(ovalIn: ball).fill()
 
-        (title as NSString).draw(at: CGPoint(x: 54, y: 20), withAttributes: [
-            .font: UIFont.boldSystemFont(ofSize: 30),
-            .foregroundColor: UIColor.white
-        ])
+        if let glyph = UIImage(systemName: hot ? "mic.fill" : "arrow.up.circle.fill",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 130, weight: .semibold))?
+            .withTintColor(.white, renderingMode: .alwaysOriginal) {
+            let gw = glyph.size.width, gh = glyph.size.height
+            glyph.draw(in: CGRect(x: ball.midX - gw / 2, y: ball.midY - gh / 2, width: gw, height: gh))
+        }
 
-        let sub = detail ?? "点 ⏸ 结束并转写"
-        (sub as NSString).draw(at: CGPoint(x: 26, y: 78), withAttributes: [
-            .font: UIFont.systemFont(ofSize: 22),
-            .foregroundColor: UIColor(white: 0.85, alpha: 1)
-        ])
+        let clock = detail ?? "点 ⏸ 结束"
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        (clock as NSString).draw(in: CGRect(x: 20, y: 392, width: CGFloat(w) - 40, height: 60),
+                                 withAttributes: [
+                                    .font: UIFont.monospacedDigitSystemFont(ofSize: 40, weight: .medium),
+                                    .foregroundColor: UIColor.white,
+                                    .paragraphStyle: style
+                                 ])
 
         UIGraphicsPopContext()
         return buffer
@@ -182,6 +194,11 @@ extension PiPHost: AVPictureInPictureControllerDelegate {
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         Log.add("PiP：悬浮窗已消失")
+        // 用户点 ✕ 关掉小窗、或从边缘划走，也当成"结束录音"
+        if autoStopOnDismiss {
+            autoStopOnDismiss = false
+            onStopRequested?()
+        }
     }
 }
 

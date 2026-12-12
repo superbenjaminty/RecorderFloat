@@ -44,7 +44,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 } footer: {
-                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；点小窗里的 ⏸ 就能结束并把文字放进剪贴板。")
+                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；点悬浮球会浮出系统控制条，按 ⏸（或点 ✕ 关掉它）都等于「停止并转写」，文字直接进剪贴板。")
                 }
 
                 Section {
