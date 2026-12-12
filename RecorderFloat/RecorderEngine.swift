@@ -60,7 +60,8 @@ final class RecorderEngine {
         let r = try AVAudioRecorder(url: url, settings: settings)
         r.isMeteringEnabled = true
         guard r.record() else {
-            Log.add("record() 返回 false")
+            let s = AVAudioSession.sharedInstance()
+            Log.add("record() 返回 false · cat=\(s.category.rawValue) mode=\(s.mode.rawValue) other=\(s.isOtherAudioPlaying) perm=\(s.recordPermission.rawValue) in=\(s.isInputAvailable)")
             throw SpeechError(message: "录音启动失败")
         }
         recorder = r

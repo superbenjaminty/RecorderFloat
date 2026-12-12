@@ -222,6 +222,8 @@ final class AppModel: ObservableObject {
             status = "没有麦克风权限，去设置里允许"
             return
         }
+        // 录音前先停掉保活音轨，把音频会话让出来（两个 player 抢会话会让 record() 返回 false）
+        keepAlive?.pause()
         do {
             try engine.start()
             isRecording = true
@@ -236,8 +238,11 @@ final class AppModel: ObservableObject {
             RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
             Log.add("录音已开始，PiP active=\(pip.isActive)")
         } catch {
-            status = "启动失败：\(error.localizedDescription)"
-            Log.add("start FAIL \(error.localizedDescription)")
+            let e = error as NSError
+            status = "启动失败：\(e.localizedDescription) [\(e.domain)#\(e.code)]"
+            Log.add("start FAIL \(e.domain)#\(e.code) \(e.localizedDescription)")
+            Log.add("会话：\(AVAudioSession.sharedInstance().category.rawValue) other=\(AVAudioSession.sharedInstance().isOtherAudioPlaying) perm=\(AVAudioSession.sharedInstance().recordPermission.rawValue)")
+            if keepAlive?.isPlaying == false { keepAlive?.play() }
         }
         logText = Log.read()
     }
@@ -263,6 +268,7 @@ final class AppModel: ObservableObject {
         Task {
             defer {
                 busy = false
+                keepAlive?.play()
                 try? FileManager.default.removeItem(at: audio)
                 logText = Log.read()
             }
