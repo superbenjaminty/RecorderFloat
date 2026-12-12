@@ -65,6 +65,9 @@ struct ContentView: View {
                     Button("运行自检（录音权限/会话全测一遍）") {
                         model.selfTest()
                     }
+                    Button("测试网关（看哪条路径通）") {
+                        model.probeGateway()
+                    }
                     Button("复制全部日志") {
                         UIPasteboard.general.string = model.logText
                     }

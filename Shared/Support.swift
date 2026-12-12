@@ -116,8 +116,69 @@ struct SpeechError: LocalizedError {
 /// 只做一件事：把 wav 发到 <base>/v1/audio/transcriptions，拿回 text。
 enum SpeechClient {
 
+    /// 依次尝试几种常见路径，哪个通就用哪个（并把结果记进日志）
     static func transcribe(audioFile: URL, timeout: TimeInterval = 60) async throws -> String {
-        guard let root = apiRoot(Cfg.baseURL), let url = URL(string: root + "/audio/transcriptions") else {
+        guard let root = apiRoot(Cfg.baseURL) else {
+            throw SpeechError(message: "网关地址不可用")
+        }
+        var lastError = "未知错误"
+        for path in ["/v1/audio/transcriptions", "/audio/transcriptions"] {
+            do {
+                return try await post(audioFile: audioFile, path: path, root: root, timeout: timeout)
+            } catch {
+                lastError = error.localizedDescription
+                Log.add("路径 \(path) 失败：\(lastError)")
+                // 只有"路径不存在"才换下一条，鉴权/参数错误直接报出去
+                if !lastError.contains("404") { break }
+            }
+        }
+        throw SpeechError(message: lastError)
+    }
+
+    /// 探测网关：用 0.3 秒静音 wav 打一遍常见路径，报状态码
+    static func probe() async -> String {
+        guard let root = apiRoot(Cfg.baseURL) else { return "网关地址不可用" }
+        var lines: [String] = ["网关 \(root)"]
+        let tmp = URL(fileURLWithPath: RFPath.recordingDir()).appendingPathComponent("probe.wav")
+        var data = Data()
+        func le32(_ v: Int) { var x = UInt32(v).littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
+        func le16(_ v: Int) { var x = UInt16(v).littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
+        let bytes = 16000 * 2 / 3
+        data.append(contentsOf: Array("RIFF".utf8)); le32(36 + bytes)
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); le32(16); le16(1); le16(1)
+        le32(16000); le32(32000); le16(2); le16(16)
+        data.append(contentsOf: Array("data".utf8)); le32(bytes)
+        data.append(Data(count: bytes))
+        try? data.write(to: tmp)
+
+        for path in ["/v1/audio/transcriptions", "/audio/transcriptions", "/v1/transcribe", "/transcribe"] {
+            guard let url = URL(string: root + path) else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            let boundary = "RF-\(UUID().uuidString)"
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            if !Cfg.token.isEmpty { req.setValue("Bearer \(Cfg.token)", forHTTPHeaderField: "Authorization") }
+            var body = Data()
+            body.appendString("--\(boundary)\r\n")
+            body.appendString("Content-Disposition: form-data; name=\"file\"; filename=\"probe.wav\"\r\n")
+            body.appendString("Content-Type: audio/wav\r\n\r\n")
+            body.append(data)
+            body.appendString("\r\n--\(boundary)--\r\n")
+            req.httpBody = body
+            do {
+                let (resp, _) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+                lines.append("\(path) → \(code)")
+            } catch {
+                lines.append("\(path) → 连不上 \(error.localizedDescription)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func post(audioFile: URL, path: String, root: String, timeout: TimeInterval) async throws -> String {
+        guard let url = URL(string: root + path) else {
             throw SpeechError(message: "网关地址不可用")
         }
 
@@ -171,7 +232,10 @@ enum SpeechClient {
         guard !s.isEmpty else { return nil }
         while s.hasSuffix("/") { s.removeLast() }
         if let r = s.range(of: "/audio/transcriptions") { s = String(s[..<r.lowerBound]) }
-        return s.hasSuffix("/v1") ? s : s + "/v1"
+        // 去掉用户可能自己填的 /v1，路径由 candidates 决定
+        while s.hasSuffix("/v1") { s.removeLast(3) }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
     }
 }
 

@@ -154,9 +154,22 @@ final class AppModel: ObservableObject {
         keepAlive?.play()
     }
 
+    /// 网关路径自检
+    func probeGateway() {
+        Task {
+            status = "探测网关中…"
+            let report = await SpeechClient.probe()
+            logText = report
+            Log.add(report)
+            status = "探测完成"
+        }
+    }
+
     // MARK: - 每 0.1 秒
 
     private var speechStarted = false
+    private var voicedTime: TimeInterval = 0
+    private var maxLevel: Float = 0
     private var lastVoiceAt = Date()
     private var lastRendered = -1
     private var volumeWatch: NSKeyValueObservation?
@@ -173,18 +186,20 @@ final class AppModel: ObservableObject {
             pip.render(title: "正在录音", detail: Self.clock(e))
         }
 
-        // 电平（0…1，0.35 约等于 -32dB）
+        // 电平（0…1，0.18 约等于 -41dB，正常说话就能过）
         let power = engine.level
+        maxLevel = max(maxLevel, power)
         let now = Date()
-        if power > 0.35 {
+        if power > 0.18 {
             speechStarted = true
+            voicedTime += 0.1
             lastVoiceAt = now
         }
 
-        // 说了话之后，停口 1.3 秒就结束（开头 0.8 秒内不触发，避免刚开口就误停）
-        if autoStopOnSilence, speechStarted, e > 0.8,
-           now.timeIntervalSince(lastVoiceAt) > 1.3 {
-            Log.add("VAD 静音 \(Int(now.timeIntervalSince(lastVoiceAt) * 10) / 10)s，自动结束")
+        // 说够 0.6 秒、再停口 2 秒才自动结束：给换气、思考留出余地
+        if autoStopOnSilence, speechStarted, voicedTime > 0.6,
+           now.timeIntervalSince(lastVoiceAt) > 2.0 {
+            Log.add("VAD 停口 \(String(format: "%.1f", now.timeIntervalSince(lastVoiceAt)))s，累计说话 \(String(format: "%.1f", voicedTime))s，峰值 \(String(format: "%.2f", maxLevel))")
             stop()
             return
         }
@@ -254,6 +269,8 @@ final class AppModel: ObservableObject {
             busy = false
             elapsed = 0
             speechStarted = false
+            voicedTime = 0
+            maxLevel = 0
             lastVoiceAt = Date()
             lastRendered = -1
             watchVolumeKey()
