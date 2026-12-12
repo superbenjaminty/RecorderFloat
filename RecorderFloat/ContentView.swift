@@ -44,7 +44,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 } footer: {
-                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；点悬浮球会浮出系统控制条，按 ⏸（或点 ✕ 关掉它）都等于「停止并转写」，文字直接进剪贴板。")
+                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；最省事的是开「说完自动停」：停口 1.3 秒就结束、转写、进剪贴板，全程不用碰屏幕。也可以按一下音量键结束。若想手动：连点两下悬浮球心（⏸ 就在球心），或点 ✕ 关掉小窗，都等于「停止并转写」。")
                 }
 
                 Section {
@@ -59,6 +59,12 @@ struct ContentView: View {
                     }
                 } header: {
                     Text("识别结果")
+                }
+
+                Section {
+                    Toggle("说完自动停（停口 1.3 秒结束）", isOn: $model.autoStopOnSilence)
+                } footer: {
+                    Text("关掉它就只能手动停：音量键 / 连点两下球心 / ✕ 关小窗。")
                 }
 
                 Section {

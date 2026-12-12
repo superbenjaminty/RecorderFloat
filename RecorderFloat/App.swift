@@ -43,6 +43,10 @@ final class AppModel: ObservableObject {
     @Published var token = Cfg.token
     @Published var language = Cfg.language
     @Published var logText = ""
+    /// 停口就结束：不用点任何东西
+    @Published var autoStopOnSilence = UserDefaults.standard.object(forKey: "vad") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoStopOnSilence, forKey: "vad") }
+    }
 
     let engine = RecorderEngine()
     let pip = PiPHost()
@@ -61,11 +65,61 @@ final class AppModel: ObservableObject {
                 self.start()
             }
         }
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        ticker = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    // MARK: - 每 0.1 秒
+
+    private var speechStarted = false
+    private var lastVoiceAt = Date()
+    private var lastRendered = -1
+    private var volumeWatch: NSKeyValueObservation?
+
+    private func tick() {
+        guard isRecording else { return }
+        let e = engine.elapsed
+        elapsed = e
+
+        // 秒数变了才重画一帧，省电
+        let bucket = Int(e * 2)
+        if bucket != lastRendered {
+            lastRendered = bucket
+            pip.render(title: "正在录音", detail: Self.clock(e))
+        }
+
+        // 电平
+        let power = engine.level()
+        let now = Date()
+        if power > -33 {
+            speechStarted = true
+            lastVoiceAt = now
+        }
+
+        // 说了话之后，停口 1.3 秒就结束（开头 0.8 秒内不触发，避免刚开口就误停）
+        if autoStopOnSilence, speechStarted, e > 0.8,
+           now.timeIntervalSince(lastVoiceAt) > 1.3 {
+            Log.add("VAD 静音 \(Int(now.timeIntervalSince(lastVoiceAt) * 10) / 10)s，自动结束")
+            stop()
+            return
+        }
+
+        // 保险：超过 90 秒强制结束
+        if e > 90 {
+            Log.add("超过 90s，强制结束")
+            stop()
+        }
+    }
+
+    /// 音量键当"停止键"：录音时会话是活的，KVO outputVolume 能收到。
+    private func watchVolumeKey() {
+        let session = AVAudioSession.sharedInstance()
+        volumeWatch = session.observe(\.outputVolume, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self = self, self.isRecording else { return }
-                self.elapsed = self.engine.elapsed
-                self.pip.render(title: "正在录音", detail: Self.clock(self.engine.elapsed))
+                Log.add("音量键 -> 结束")
+                self.stop()
             }
         }
     }
@@ -106,7 +160,11 @@ final class AppModel: ObservableObject {
             isRecording = true
             busy = false
             elapsed = 0
-            status = "录音中 · 点悬浮窗的 ⏸ 结束"
+            speechStarted = false
+            lastVoiceAt = Date()
+            lastRendered = -1
+            watchVolumeKey()
+            status = autoStopOnSilence ? "录音中 · 说完自动结束（按音量键也能停）" : "录音中 · 按音量键或点 ✕ 结束"
             result = ""
             pip.start(title: "正在录音")
             Log.add("录音已开始，PiP active=\(pip.isActive)")
@@ -120,6 +178,8 @@ final class AppModel: ObservableObject {
     func stop() {
         guard isRecording else { return }
         isRecording = false
+        volumeWatch?.invalidate()
+        volumeWatch = nil
         let url = engine.stop()
         status = "识别中…"
         busy = true
