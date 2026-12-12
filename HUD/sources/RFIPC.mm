@@ -13,6 +13,11 @@
 
 extern "C" char **environ;
 
+#define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
+extern "C" int posix_spawnattr_set_persona_np(const posix_spawnattr_t * __restrict, uid_t, uint32_t);
+extern "C" int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t * __restrict, uid_t);
+extern "C" int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t * __restrict, uid_t);
+
 NSString *const RFCmdNotify = @"com.recorderfloat.cmd";
 NSString *const RFStatusNotify = @"com.recorderfloat.status";
 
@@ -97,7 +102,7 @@ BOOL RFStartHUD(void)
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
 #if !TARGET_OS_SIMULATOR
-    posix_spawnattr_set_persona_np(&attr, 99, 1 /* POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE */);
+    posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
     posix_spawnattr_set_persona_uid_np(&attr, 0);
     posix_spawnattr_set_persona_gid_np(&attr, 0);
 #endif
