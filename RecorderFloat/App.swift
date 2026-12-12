@@ -583,9 +583,7 @@ final class AppModel: ObservableObject {
         pb.string = text
         Log.add("前台补写剪贴板 \(text.count) 字 changeCount \(before)->\(pb.changeCount) 回读=\(pb.string?.count ?? -1)")
         try? FileManager.default.removeItem(atPath: pendingPath)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NotificationDelegate.returnToPreviousApp()
-        }
+        NotificationDelegate.returnToPreviousApp()
     }
 
     /// 让 App 自己到前台（TrollStore 特权环境下可行），这样才允许写剪贴板

@@ -9,8 +9,6 @@
 #import <notify.h>
 #import <dlfcn.h>
 #import <sys/stat.h>
-
-static NSString *RFFrontmostBundleID(void);
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kBallSize = 62.0;
@@ -125,17 +123,10 @@ static const CGFloat kBallSize = 62.0;
         [weakSelf refreshFromStatus:NO];
     });
 
-    // 记录"用户当前在哪个 App"，供主 App 复制完把用户送回去
-    [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
-        static NSString *last = nil;
-        NSString *bid = RFFrontmostBundleID();
-        if (!bid.length || [bid isEqualToString:last]) return;
-        last = bid;
-        if ([bid isEqualToString:@"com.recorderfloat.app"]) return;
-        NSString *path = @"/var/mobile/Library/Caches/com.recorderfloat.front";
-        if ([bid writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
-            chmod(path.fileSystemRepresentation, 0666);
-        }
+    // 心跳：让 App 能判断"球还活着"，同时不再用 proc_pidpath（普通用户查不了 root 进程）
+    RFPostHUDHeartbeat();
+    [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) {
+        RFPostHUDHeartbeat();
     }];
 
     int clipToken = 0;
@@ -356,20 +347,3 @@ static const CGFloat kBallSize = 62.0;
 }
 
 @end
-static NSString *RFFrontmostBundleID(void)
-{
-    static void *handle = NULL;
-    static NSString *(*f1)(void) = NULL;
-    static NSString *(*f2)(void) = NULL;
-    if (!handle) {
-        handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
-        if (handle) {
-            f1 = (NSString *(*)(void))dlsym(handle, "SBFrontmostApplicationDisplayIdentifier");
-            f2 = (NSString *(*)(void))dlsym(handle, "SBSCopyFrontmostApplicationDisplayIdentifier");
-            RFHudLog([NSString stringWithFormat:@"前台查询符号 f1=%d f2=%d", f1 != NULL, f2 != NULL]);
-        }
-    }
-    if (f1) return f1();
-    if (f2) return f2();
-    return nil;
-}

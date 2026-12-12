@@ -35,6 +35,7 @@ void RFPostStatus(NSString *status);     // 写状态并通知 HUD
 
 // HUD 进程管理（主 App 调用）
 BOOL RFHUDIsRunning(void);
+void RFPostHUDHeartbeat(void);          // HUD 每 5 秒续一次心跳
 BOOL RFStartHUD(void);                   // posix_spawn 自己，root persona，带 -hud
 void RFStopHUD(void);
 

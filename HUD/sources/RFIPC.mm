@@ -139,23 +139,30 @@ static NSString *RFExecutablePath(void)
     return p;
 }
 
+// pid 文件内容："pid 时间戳"，HUD 每 5 秒刷新一次。
+// 只看 pid 不行：进程没了以后 pid 会被别的进程复用，误判成"球还在跑"。
 BOOL RFHUDIsRunning(void)
 {
-    NSString *pidString = RFReadFile(RFPIDFile);
-    if (!pidString.length) return NO;
-    pid_t pid = (pid_t)[pidString intValue];
+    NSString *raw = RFReadFile(RFPIDFile);
+    if (!raw.length) return NO;
+    NSArray *parts = [raw componentsSeparatedByString:@" "];
+    if (!parts.count) return NO;
+    pid_t pid = (pid_t)[parts[0] intValue];
     if (pid <= 0) return NO;
-    return kill(pid, 0) == 0;
+    double ts = parts.count > 1 ? [parts[1] doubleValue] : 0;
+    double age = [[NSDate date] timeIntervalSince1970] - ts;
+    BOOL alive = (kill(pid, 0) == 0) && (ts <= 0 || age < 30);
+    if (!alive) {
+        RFHudLog([NSString stringWithFormat:@"HUD 心跳失效 pid=%d age=%.0fs", pid, age]);
+    }
+    return alive;
 }
 
-// pid 文件可能是上次安装/上次运行留下的，必须确认那个 pid 真的是我们的 HUD，
-// 否则会误判"已经在跑"而永远不 spawn（表现就是悬浮球不出来）。
-static BOOL RFPidMatchesExe(pid_t pid, NSString *exe)
+void RFPostHUDHeartbeat(void)
 {
-    char buf[4096] = {0};
-    int n = proc_pidpath(pid, buf, sizeof(buf));
-    if (n <= 0) return NO;
-    return [[NSString stringWithUTF8String:buf] isEqualToString:exe];
+    NSString *content = [NSString stringWithFormat:@"%d %.0f", getpid(), [[NSDate date] timeIntervalSince1970]];
+    RFWriteFile(RFPIDFile, content);
+    chmod(RFPIDFile.fileSystemRepresentation, 0666);
 }
 
 BOOL RFStartHUD(void)
@@ -163,15 +170,10 @@ BOOL RFStartHUD(void)
     NSString *exe = RFExecutablePath();
 
     if (RFHUDIsRunning()) {
-        NSString *pidString = RFReadFile(RFPIDFile);
-        pid_t old = (pid_t)[pidString intValue];
-        if (old > 0 && RFPidMatchesExe(old, exe)) {
-            RFHudLog([NSString stringWithFormat:@"HUD 已在运行 pid=%d，不重复启动", old]);
-            return YES;
-        }
-        RFHudLog([NSString stringWithFormat:@"pid 文件陈旧（pid=%d），清掉重开", old]);
-        unlink(RFPIDFile.fileSystemRepresentation);
+        RFHudLog(@"HUD 已在运行（心跳有效），不重复启动");
+        return YES;
     }
+    unlink(RFPIDFile.fileSystemRepresentation);
 
     const char *path = exe.fileSystemRepresentation;
 
