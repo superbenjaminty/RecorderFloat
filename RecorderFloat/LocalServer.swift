@@ -33,10 +33,13 @@ final class LocalServer {
         let ok = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) }
         }
-        guard ok == 0, listen(fd, 8) == 0 else {
-            Log.add("本地接口监听失败 port=\(port) bind=\(ok)")
+        if ok != 0 || listen(fd, 8) != 0 {
             close(fd)
-            running = false
+            // 端口被旧实例占着是常态：HUD 起来会清理它们，这里退让重试
+            Log.add("本地接口监听失败 port=\(port) bind=\(ok)，2 秒后重试")
+            Thread.sleep(forTimeInterval: 2.0)
+            guard running else { return }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.loop() }
             return
         }
         Log.add("本地接口就绪 http://127.0.0.1:\(port)")

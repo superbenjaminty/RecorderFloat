@@ -100,6 +100,39 @@ static void _HUDEventCallback(void *target, void *refcon, IOHIDServiceRef servic
     }
 }
 
+
+// root 权限能清理同类僵尸实例：老 App 死锁后会一直占着 8765，新 App 绑不上端口。
+// 只杀"可执行文件路径与本进程相同、且不是当前父进程"的进程。
+extern int proc_listallpids(void *buffer, int buffersize);
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+
+static void RFKillStaleInstances(void)
+{
+    const char *selfPath = NSProcessInfo.processInfo.arguments.firstObject.UTF8String;
+    if (!selfPath) return;
+    pid_t selfPid = getpid();
+    pid_t parent = getppid();
+    int n = proc_listallpids(NULL, 0);
+    if (n <= 0) return;
+    pid_t *pids = (pid_t *)calloc((size_t)n + 32, sizeof(pid_t));
+    if (!pids) return;
+    n = proc_listallpids(pids, (int)(((size_t)n + 32) * sizeof(pid_t)));
+    NSMutableString *killed = [NSMutableString string];
+    for (int i = 0; i < n; i++) {
+        pid_t p = pids[i];
+        if (p <= 0 || p == selfPid || p == parent) continue;
+        char buf[4096];
+        buf[0] = 0;
+        if (proc_pidpath(p, buf, sizeof(buf)) <= 0) continue;
+        if (strcmp(buf, selfPath) != 0) continue;
+        if (kill(p, SIGKILL) == 0) [killed appendFormat:@"%d ", p];
+    }
+    free(pids);
+    if (killed.length) {
+        RFHudLog([NSString stringWithFormat:@"清理旧实例 pid=%@", killed]);
+    }
+}
+
 static NSString *RFHUDPidPath(void)
 {
     return RFCachePath(@"com.recorderfloat.hud.pid");
@@ -138,6 +171,7 @@ int main(int argc, char *argv[])
         // 脱离 App 的进程组：App 被系统回收时不要连带把球带走
         setsid();
         RFHudLog([NSString stringWithFormat:@"HUD 模式启动 pid=%d uid=%d ppid=%d", pid, getuid(), getppid()]);
+        RFKillStaleInstances();
         RFWriteFile(RFHUDPidPath(), [NSString stringWithFormat:@"%d", pid]);
 
         [UIScreen initialize];
