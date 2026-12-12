@@ -111,12 +111,10 @@ static BOOL gAXLoaded = NO;
 
 // 符号可能在任何已加载的镜像里（UIKit 的辅助功能栈会带进来），也可能要显式 dlopen。
 // 先扫进程内所有镜像，再按候选路径挨个开，找到哪个就记哪个。
-static void *RFFindSymbol(const char *name, NSString **where)
+static void *RFFindSymbol(const char *name, NSString * __strong *where)
 {
-    if (!where) {
-        static NSString *discard;
-        where = &discard;
-    }
+    static NSString *discard = nil;
+    if (!where) where = &discard;
     void *sym = dlsym(RTLD_DEFAULT, name);
     if (sym) {
         *where = @"RTLD_DEFAULT";
