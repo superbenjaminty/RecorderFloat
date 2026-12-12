@@ -265,7 +265,7 @@ final class AppModel: ObservableObject {
     }
 
     /// 拉起 HUD（同一个二进制 + -hud，root persona），并挂上命令监听
-    func bootHUD() {
+    func bootHUD(forceShow: Bool = false) {
         startKeepAlive()
         // 保活没播上（会话被抢/文件异常）就每 8 秒再试一次，直到拿到后台时间
         if keepAlive?.isPlaying != true, keepAliveRetry == nil {
@@ -284,6 +284,11 @@ final class AppModel: ObservableObject {
         Log.add("IPC 目录 \(RFPath.cacheRoot)")
         hudOn = RFStartHUD()
         Log.add("HUD 启动 \(hudOn)")
+        // v6.2：球平时是收起的，"重新拉起"这种显式动作要真的把球叫出来
+        if forceShow && hudOn {
+            RFPostHUDCommand("show")
+            Log.add("HUD 命令 show（手动显示悬浮球）")
+        }
         if cmdToken == 0 {
             notify_register_dispatch(RFCmdNotify, &cmdToken, DispatchQueue.main) { [weak self] (token: Int32) in
                 guard let self = self else { return }

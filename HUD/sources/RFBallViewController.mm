@@ -220,6 +220,12 @@ static const CGFloat kBallSize = 62.0;
     NSArray *parts = [raw componentsSeparatedByString:@" "];
     NSString *kind = parts.firstObject ?: @"idle";
 
+    // v6.2：完成/可粘贴两态期间，别让状态文件里的 idle 把它们盖掉（上一版"绿球看不到"就是这原因）
+    if (([_state isEqualToString:@"done"] || [_state isEqualToString:@"ready"])
+        && ([kind isEqualToString:@"idle"] || [kind isEqualToString:@"done"])) {
+        return;
+    }
+
     if ([kind isEqualToString:@"rec"]) {
         double ts = parts.count > 1 ? [parts[1] doubleValue] : [[NSDate date] timeIntervalSince1970];
         _recordStart = [NSDate dateWithTimeIntervalSince1970:ts];
@@ -432,12 +438,15 @@ static const CGFloat kBallSize = 62.0;
             if (text.length) {
                 RFHudLog([NSString stringWithFormat:@"HUD 转写完成 %lu 字", (unsigned long)text.length]);
                 [[RFLocalAPI shared] setPhase:@"done" reply:text];
-                RFPostStatus(@"idle");
+                RFPostStatus(@"done");
                 [me applyState:@"done"];
                 // 8 秒内快捷指令还没来取，就自己收起，免得一直挂着
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
-                    if ([me->_state isEqualToString:@"done"]) [me applyState:@"idle"];
+                    if ([me->_state isEqualToString:@"done"]) {
+                        RFPostStatus(@"idle");
+                        [me applyState:@"idle"];
+                    }
                 });
             } else {
                 RFHudLog([NSString stringWithFormat:@"HUD 转写失败：%@", err ?: @"未知"]);

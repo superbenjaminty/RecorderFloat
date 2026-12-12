@@ -142,6 +142,8 @@ int main(int argc, char *argv[])
         setsid();
         RFHudLog([NSString stringWithFormat:@"HUD 模式启动 pid=%d uid=%d ppid=%d", pid, getuid(), getppid()]);
         RFWriteFile(RFHUDPidPath(), [NSString stringWithFormat:@"%d", pid]);
+        // v6.2：清掉上一轮遗留的状态（上次可能停在 busy/done），否则新球一出生就是"上传中"
+        RFPostStatus(@"idle");
 
         [UIScreen initialize];
         CFRunLoopGetCurrent();

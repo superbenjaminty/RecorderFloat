@@ -93,7 +93,7 @@ struct ContentView: View {
                             .frame(width: 8, height: 8)
                         Text(model.hudOn ? "悬浮球已拉起" : "悬浮球未启动")
                         Spacer()
-                        Button("重新拉起") { model.bootHUD() }
+                        Button("显示悬浮球") { model.bootHUD(forceShow: true) }
                             .buttonStyle(.borderless)
                         Button("结束悬浮球") { model.killHUD() }
                             .buttonStyle(.borderless)
