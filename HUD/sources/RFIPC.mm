@@ -249,3 +249,15 @@ void RFStopHUD(void)
     }
     unlink(RFPIDFile.fileSystemRepresentation);
 }
+
+NSString *RFInjectModeFilePath(void)
+{
+    return RFCachePath(@"com.recorderfloat.injectmode");
+}
+
+NSString *RFReadInjectMode(void)
+{
+    NSString *raw = RFReadFile(RFInjectModeFilePath());
+    raw = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return raw.length ? raw : @"auto";
+}

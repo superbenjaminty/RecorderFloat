@@ -99,6 +99,14 @@ struct ContentView: View {
                             .buttonStyle(.borderless)
                             .foregroundColor(.red)
                     }
+                    Toggle(isOn: $model.autoInject) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("转写完自动插入到输入框")
+                            Text("关闭则只放进剪贴板，等你长按粘贴（手动粘贴不会弹"允许粘贴"）")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 } footer: {
                     Text("球浮在所有 App 之上：轻点开始录音，长按停止并转写，可拖动换位置。若球没反应，先回到这个 App 让后台保活重新接上。")
                 }

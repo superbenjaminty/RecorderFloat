@@ -21,7 +21,11 @@ NSString * _Nullable RFReadFile(NSString *path);
 // HUD 侧
 void RFSendCommand(NSString *cmd);       // start / stop / toggle
 NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy / err <text>
-void RFHudLog(NSString *msg);            // HUD 进程写主日志，便于排查
+void RFHudLog(NSString *msg);
+
+/// 插入模式：auto（转写完自动 ⌘V）/ clip（只放剪贴板，由用户手动粘贴）
+NSString *RFReadInjectMode(void);
+NSString *RFInjectModeFilePath(void);            // HUD 进程写主日志，便于排查
 
 // App -> HUD 的命令（快捷指令走本地接口触发开始/停止）
 extern NSString *const RFHudCmdNotify;

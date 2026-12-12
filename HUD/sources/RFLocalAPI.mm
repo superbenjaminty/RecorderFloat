@@ -184,35 +184,12 @@
         }
         if (!clip.length) RFHudLog(@"注入：读不到剪贴板内容，无法校验，仍尝试插入");
 
-        // v6.9：优先走 AX 直接把文字写进焦点输入框（不依赖目标 App 是否吃 ⌘V），
-        // 失败再退回合成 ⌘V。
-        if (expect.length) {
-            __block BOOL axOK = NO;
-            if ([NSThread isMainThread]) {
-                axOK = RFInjectSelectedText(expect);
-            } else {
-                dispatch_sync(dispatch_get_main_queue(), ^{ axOK = RFInjectSelectedText(expect); });
-            }
-            if (axOK) {
-                RFHudLog(@"注入：AX 插入成功");
-                RFPostHUDCommand(@"pasted");
-                return @"ok-ax";
-            }
-            // v7.1：系统级取不到焦点元素，再针对前台 App 试一次
-            if (expect.length) {
-                __block BOOL appOK = NO;
-                if ([NSThread isMainThread]) {
-                    appOK = RFInjectSelectedTextViaApp(expect);
-                } else {
-                    dispatch_sync(dispatch_get_main_queue(), ^{ appOK = RFInjectSelectedTextViaApp(expect); });
-                }
-                if (appOK) {
-                    RFHudLog(@"注入：AX(应用级) 插入成功");
-                    RFPostHUDCommand(@"pasted");
-                    return @"ok-ax";
-                }
-            }
-            RFHudLog(@"注入：AX 没插进去，改用 ⌘V");
+        // v7.2：AX 跨 App 写入已被证实走不通（-25216 / createApp 符号都不存在），
+        // 每次白等 3 秒，直接删掉。改为按开关决定要不要自动粘贴。
+        NSString *mode = RFReadInjectMode();   // auto / clip
+        if ([mode isEqualToString:@"clip"]) {
+            RFHudLog(@"注入：当前为「只放剪贴板」模式，不自动粘贴（手动长按粘贴不会弹权限）");
+            return @"clip";
         }
 
         BOOL ok = RFInjectPaste();

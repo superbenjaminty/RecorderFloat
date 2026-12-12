@@ -143,6 +143,25 @@ final class AppModel: ObservableObject {
     private var keepAliveRetry: Timer?
     private var cmdToken: Int32 = 0
     @Published var hudOn = false
+    /// true=转写完自动 ⌘V 插入（会弹一次"允许粘贴"）；false=只放剪贴板，等你自己长按粘贴
+    @Published var autoInject: Bool = UserDefaults.standard.object(forKey: "autoInject") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(autoInject, forKey: "autoInject")
+            writeInjectMode()
+        }
+    }
+
+    func writeInjectMode() {
+        let path = RFPath.cache("com.recorderfloat.injectmode")
+        let value = autoInject ? "auto" : "clip"
+        do {
+            try value.write(toFile: path, atomically: true, encoding: .utf8)
+            chmod(path, 0o666)
+            Log.add("插入模式=\(value)")
+        } catch {
+            Log.add("写入插入模式失败 \(error.localizedDescription)")
+        }
+    }
 
     init() {
         Log.add("App 启动 pid=\(getpid()) uid=\(getuid())")
@@ -338,6 +357,7 @@ final class AppModel: ObservableObject {
             }
         }
         Log.add("IPC 目录 \(RFPath.cacheRoot)")
+        writeInjectMode()   // 每次启动把开关状态写给 HUD，免得文件缺失时用错默认值
         ensureHUD()
         startHUDWatchdog()
         // v6.2：球平时是收起的，"重新拉起"这种显式动作要真的把球叫出来
