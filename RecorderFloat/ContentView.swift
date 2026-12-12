@@ -102,7 +102,7 @@ struct ContentView: View {
                     Toggle(isOn: $model.autoInject) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("转写完自动插入到输入框")
-                            Text("关闭则只放进剪贴板，等你长按粘贴（手动粘贴不会弹"允许粘贴"）")
+                            Text("关闭则只放进剪贴板，等你长按粘贴（手动粘贴不弹权限）")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
