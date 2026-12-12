@@ -2,7 +2,6 @@ import SwiftUI
 import AVFoundation
 import UserNotifications
 
-@main
 struct RecorderFloatApp: App {
     @StateObject private var model = AppModel()
 
@@ -13,6 +12,12 @@ struct RecorderFloatApp: App {
                 .onOpenURL { url in model.handle(url: url) }
         }
     }
+}
+
+/// C 侧 main() 在非 HUD 模式下调用这里，进入正常的 App 生命周期
+@_cdecl("RFStartAppMain")
+public func RFStartAppMain() {
+    RecorderFloatApp.main()
 }
 
 /// 结果回执：你在别的 App 里，看不到悬浮录音的界面，靠一条横幅告诉你"已经复制好了"。
@@ -52,9 +57,13 @@ final class AppModel: ObservableObject {
     let pip = PiPHost()
 
     private var ticker: Timer?
+    private var keepAlive: AVAudioPlayer?
+    private var cmdToken: Int32 = 0
+    @Published var hudOn = false
 
     init() {
         Notifier.request()
+        bootHUD()
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
         }
@@ -67,6 +76,64 @@ final class AppModel: ObservableObject {
         }
         ticker = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
+        }
+    }
+
+    // MARK: - 保活 + 悬浮球
+
+    /// 常驻：静音音频循环，让 App 不被挂起，球随时能叫醒它（不占麦克风，无黄点）
+    private func startKeepAlive() {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("silence.wav")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? Self.silentWav(seconds: 2).write(to: url)
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+            let p = try AVAudioPlayer(contentsOf: url)
+            p.numberOfLoops = -1
+            p.volume = 0
+            p.play()
+            keepAlive = p
+            Log.add("保活音频启动")
+        } catch {
+            Log.add("保活失败 \(error.localizedDescription)")
+        }
+    }
+
+    private static func silentWav(seconds: Int) -> Data {
+        let rate = 16000, channels = 1, bits = 16
+        let frames = rate * seconds
+        let dataSize = frames * channels * bits / 8
+        var d = Data()
+        func le32(_ v: Int) { var x = UInt32(v).littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        func le16(_ v: Int) { var x = UInt16(v).littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        d.append(contentsOf: Array("RIFF".utf8)); le32(36 + dataSize)
+        d.append(contentsOf: Array("WAVEfmt ".utf8)); le32(16); le16(1); le16(channels)
+        le32(rate); le32(rate * channels * bits / 8); le16(channels * bits / 8); le16(bits)
+        d.append(contentsOf: Array("data".utf8)); le32(dataSize)
+        d.append(Data(count: dataSize))
+        return d
+    }
+
+    /// 拉起 HUD（同一个二进制 + -hud，root persona），并挂上命令监听
+    func bootHUD() {
+        startKeepAlive()
+        hudOn = RFStartHUD()
+        Log.add("HUD 启动 \(hudOn)")
+        if cmdToken == 0 {
+            notify_register_dispatch(RFCmdNotify, &cmdToken, DispatchQueue.main) { [weak self] _ in
+                guard let self = self else { return }
+                guard let cmd = RFReadPendingCommand() else { return }
+                Log.add("HUD 命令 \(cmd)")
+                switch cmd {
+                case "start": if !self.isRecording { self.start() }
+                case "stop": self.stop()
+                case "toggle": if self.isRecording { self.stop() } else { self.start() }
+                default: break
+                }
+            }
         }
     }
 
@@ -166,7 +233,7 @@ final class AppModel: ObservableObject {
             watchVolumeKey()
             status = autoStopOnSilence ? "录音中 · 说完自动结束（按音量键也能停）" : "录音中 · 按音量键或点 ✕ 结束"
             result = ""
-            pip.start(title: "正在录音")
+            RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
             Log.add("录音已开始，PiP active=\(pip.isActive)")
         } catch {
             status = "启动失败：\(error.localizedDescription)"
@@ -181,6 +248,7 @@ final class AppModel: ObservableObject {
         volumeWatch?.invalidate()
         volumeWatch = nil
         let url = engine.stop()
+        RFPostStatus("busy")
         status = "识别中…"
         busy = true
         logText = Log.read()
@@ -210,10 +278,12 @@ final class AppModel: ObservableObject {
                 result = trimmed
                 UIPasteboard.general.string = trimmed
                 status = "已复制到剪贴板"
+                RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
                 Notifier.post("已复制到剪贴板", String(trimmed.prefix(80)))
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
+                RFPostStatus("idle")
                 Log.add("stt FAIL \(error.localizedDescription)")
                 Notifier.post("识别失败", error.localizedDescription)
             }

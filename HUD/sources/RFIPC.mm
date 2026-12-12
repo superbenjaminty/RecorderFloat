@@ -1,0 +1,123 @@
+//
+//  RFIPC.mm
+//  悬浮录音 · HUD 与主 App 的通信与 HUD 进程拉起
+//
+
+#import "RFIPC.h"
+#import <notify.h>
+#import <spawn.h>
+#import <signal.h>
+#import <mach-o/dyld.h>
+#import <sys/stat.h>
+#import <os/log.h>
+
+extern "C" char **environ;
+
+NSString *const RFCmdNotify = @"com.recorderfloat.cmd";
+NSString *const RFStatusNotify = @"com.recorderfloat.status";
+
+static NSString *const RFPIDFile = @"/var/mobile/Library/Caches/com.recorderfloat.hud.pid";
+static NSString *const RFCmdFile = @"/var/mobile/Library/Caches/com.recorderfloat.cmd";
+static NSString *const RFStatusFile = @"/var/mobile/Library/Caches/com.recorderfloat.status";
+
+NSString *RFCachePath(NSString *name)
+{
+    return [@"/var/mobile/Library/Caches" stringByAppendingPathComponent:name];
+}
+
+void RFWriteFile(NSString *path, NSString *content)
+{
+    [content writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    chmod([path fileSystemRepresentation], 0666);
+}
+
+NSString *RFReadFile(NSString *path)
+{
+    NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+void RFSendCommand(NSString *cmd)
+{
+    RFWriteFile(RFCmdFile, cmd);
+    notify_post(RFCmdNotify.UTF8String);
+    os_log(OS_LOG_DEFAULT, "[RF] send cmd %{public}@", cmd);
+}
+
+NSString *RFReadStatus(void)
+{
+    NSString *s = RFReadFile(RFStatusFile);
+    return s.length ? s : @"idle";
+}
+
+NSString *RFReadPendingCommand(void)
+{
+    NSString *s = RFReadFile(RFCmdFile);
+    if (s.length) {
+        RFWriteFile(RFCmdFile, @"");
+    }
+    return s.length ? s : nil;
+}
+
+void RFPostStatus(NSString *status)
+{
+    RFWriteFile(RFStatusFile, status);
+    notify_post(RFStatusNotify.UTF8String);
+}
+
+#pragma mark - HUD 进程
+
+static NSString *RFExecutablePath(void)
+{
+    uint32_t size = 0;
+    _NSGetExecutablePath(NULL, &size);
+    char *buf = (char *)calloc(1, size);
+    _NSGetExecutablePath(buf, &size);
+    NSString *p = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return p;
+}
+
+BOOL RFHUDIsRunning(void)
+{
+    NSString *pidString = RFReadFile(RFPIDFile);
+    if (!pidString.length) return NO;
+    pid_t pid = (pid_t)[pidString intValue];
+    if (pid <= 0) return NO;
+    return kill(pid, 0) == 0;
+}
+
+BOOL RFStartHUD(void)
+{
+    if (RFHUDIsRunning()) return YES;
+
+    NSString *exe = RFExecutablePath();
+    const char *path = exe.fileSystemRepresentation;
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#if !TARGET_OS_SIMULATOR
+    posix_spawnattr_set_persona_np(&attr, 99, 1 /* POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE */);
+    posix_spawnattr_set_persona_uid_np(&attr, 0);
+    posix_spawnattr_set_persona_gid_np(&attr, 0);
+#endif
+
+    pid_t pid = 0;
+    const char *args[] = { path, "-hud", NULL };
+    int rc = posix_spawn(&pid, path, NULL, &attr, (char **)args, environ);
+    posix_spawnattr_destroy(&attr);
+
+    os_log(OS_LOG_DEFAULT, "[RF] spawn hud rc=%d pid=%d", rc, pid);
+    if (rc != 0) return NO;
+    return YES;
+}
+
+void RFStopHUD(void)
+{
+    NSString *pidString = RFReadFile(RFPIDFile);
+    if (pidString.length) {
+        pid_t pid = (pid_t)[pidString intValue];
+        if (pid > 0) kill(pid, SIGKILL);
+    }
+    unlink(RFPIDFile.fileSystemRepresentation);
+}

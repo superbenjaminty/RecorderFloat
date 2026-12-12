@@ -21,13 +21,14 @@ targets:
     sources:
       - path: RecorderFloat
       - path: Shared
+      - path: HUD/sources
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: 悬浮录音
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "2.0"
+        CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -42,5 +43,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.recorderfloat.app
+        CLANG_ENABLE_OBJC_ARC: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Support/Bridging.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/HUD/headers
+          - $(SRCROOT)/HUD/sources
+          - $(SRCROOT)/HUD/sources/KIF
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/HUD/libraries
+        OTHER_LDFLAGS:
+          - -lBackBoardServices
+          - -lGraphicsServices
+          - -lIOKit
+          - -lSpringBoardServices
+          - -lc++
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
     scheme:
       testTargets: []

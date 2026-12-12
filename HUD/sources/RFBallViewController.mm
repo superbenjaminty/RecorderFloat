@@ -1,0 +1,228 @@
+//
+//  RFBallViewController.mm
+//  悬浮录音 · 球：单击开始、长按停止、可拖动
+//
+
+#import "RFBallViewController.h"
+#import "RFIPC.h"
+#import <notify.h>
+#import <QuartzCore/QuartzCore.h>
+
+static const CGFloat kBallSize = 62.0;
+
+/// 只有球本身接收触摸，其余区域让给下面的 App
+@interface RFPassThroughView : UIView
+@property (nonatomic, weak) UIView *hitTarget;
+@end
+
+@implementation RFPassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    if (self.hitTarget) {
+        CGPoint p = [self convertPoint:point toView:self.hitTarget];
+        if ([self.hitTarget pointInside:p withEvent:event]) {
+            return [super hitTest:point withEvent:event];
+        }
+    }
+    return nil;
+}
+@end
+
+@interface RFBallView : UIView
+@property (nonatomic, strong) UIView *circle;
+@property (nonatomic, strong) UIImageView *icon;
+@property (nonatomic, strong) UILabel *caption;
+@end
+
+@implementation RFBallView
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    if (self = [super initWithFrame:frame]) {
+        self.backgroundColor = [UIColor clearColor];
+
+        _circle = [[UIView alloc] initWithFrame:self.bounds];
+        _circle.layer.cornerRadius = kBallSize / 2;
+        _circle.layer.masksToBounds = YES;
+        _circle.userInteractionEnabled = NO;
+        [self addSubview:_circle];
+
+        _icon = [[UIImageView alloc] initWithFrame:CGRectMake(0, 8, kBallSize, 26)];
+        _icon.contentMode = UIViewContentModeScaleAspectFit;
+        _icon.userInteractionEnabled = NO;
+        [self addSubview:_icon];
+
+        _caption = [[UILabel alloc] initWithFrame:CGRectMake(0, 34, kBallSize, 16)];
+        _caption.textAlignment = NSTextAlignmentCenter;
+        _caption.font = [UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightMedium];
+        _caption.textColor = [UIColor whiteColor];
+        _caption.userInteractionEnabled = NO;
+        [self addSubview:_caption];
+    }
+    return self;
+}
+
+@end
+
+@interface RFBallViewController ()
+@end
+
+@implementation RFBallViewController {
+    RFPassThroughView *_root;
+    RFBallView *_ball;
+    NSTimer *_ticker;
+    NSDate *_recordStart;
+    NSString *_state;      // idle / rec / busy
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor clearColor];
+
+    _root = [[RFPassThroughView alloc] initWithFrame:self.view.bounds];
+    _root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _root.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:_root];
+
+    CGRect screen = [UIScreen mainScreen].bounds;
+    _ball = [[RFBallView alloc] initWithFrame:CGRectMake(screen.size.width - kBallSize - 10,
+                                                         screen.size.height * 0.45,
+                                                         kBallSize, kBallSize)];
+    [_root addSubview:_ball];
+    _root.hitTarget = _ball;
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
+    [_ball addGestureRecognizer:tap];
+
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
+    press.minimumPressDuration = 0.55;
+    [_ball addGestureRecognizer:press];
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+    [_ball addGestureRecognizer:pan];
+
+    [self applyState:@"idle"];
+
+    __weak typeof(self) weakSelf = self;
+    int token = 0;
+    notify_register_dispatch(RFStatusNotify.UTF8String, &token, dispatch_get_main_queue(), ^(int t) {
+        [weakSelf refreshFromStatus];
+    });
+
+    _ticker = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf tick];
+    }];
+}
+
+- (void)refreshFromStatus
+{
+    NSString *status = RFReadStatus();
+    NSArray *parts = [status componentsSeparatedByString:@" "];
+    NSString *kind = parts.firstObject ?: @"idle";
+
+    if ([kind isEqualToString:@"rec"]) {
+        double ts = parts.count > 1 ? [parts[1] doubleValue] : [[NSDate date] timeIntervalSince1970];
+        _recordStart = [NSDate dateWithTimeIntervalSince1970:ts];
+        [self applyState:@"rec"];
+    } else if ([kind isEqualToString:@"busy"]) {
+        _recordStart = nil;
+        [self applyState:@"busy"];
+    } else {
+        _recordStart = nil;
+        [self applyState:@"idle"];
+    }
+}
+
+- (void)applyState:(NSString *)state
+{
+    _state = state;
+    UIColor *color;
+    NSString *glyph;
+    NSString *caption = @"";
+
+    if ([state isEqualToString:@"rec"]) {
+        color = [UIColor colorWithRed:0.92 green:0.26 blue:0.21 alpha:0.96];
+        glyph = @"stop.fill";
+        caption = @"停止";
+    } else if ([state isEqualToString:@"busy"]) {
+        color = [UIColor colorWithRed:0.95 green:0.62 blue:0.13 alpha:0.96];
+        glyph = @"arrow.up.circle.fill";
+        caption = @"上传中";
+    } else {
+        color = [UIColor colorWithWhite:0.15 alpha:0.94];
+        glyph = @"mic.fill";
+        caption = @"轻点说";
+    }
+
+    _ball.circle.backgroundColor = color;
+    _ball.circle.layer.shadowColor = [UIColor blackColor].CGColor;
+    _ball.circle.layer.shadowOpacity = 0.28;
+    _ball.circle.layer.shadowRadius = 6;
+    _ball.circle.layer.shadowOffset = CGSizeMake(0, 2);
+    _ball.icon.image = [UIImage systemImageNamed:glyph];
+    _ball.icon.tintColor = [UIColor whiteColor];
+    _ball.caption.text = caption;
+}
+
+- (void)tick
+{
+    if (![_state isEqualToString:@"rec"] || !_recordStart) return;
+    NSTimeInterval e = -[_recordStart timeIntervalSinceNow];
+    int total = (int)e;
+    _ball.caption.text = [NSString stringWithFormat:@"%d:%02d", total / 60, total % 60];
+}
+
+#pragma mark - 手势
+
+- (void)onTap
+{
+    if ([_state isEqualToString:@"rec"]) {
+        // 录音中单击不做事，避免误触；停止靠长按
+        [self flashHint:@"长按停止"];
+        return;
+    }
+    RFSendCommand(@"start");
+    [self applyState:@"rec"];
+    _recordStart = [NSDate date];
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)g
+{
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    if (![_state isEqualToString:@"rec"]) {
+        [self flashHint:@"没在录"];
+        return;
+    }
+    RFSendCommand(@"stop");
+    [self applyState:@"busy"];
+    _recordStart = nil;
+}
+
+- (void)onPan:(UIPanGestureRecognizer *)g
+{
+    CGPoint t = [g translationInView:_root];
+    CGPoint c = CGPointMake(_ball.center.x + t.x, _ball.center.y + t.y);
+    [g setTranslation:CGPointZero inView:_root];
+
+    CGRect bounds = _root.bounds;
+    CGFloat half = kBallSize / 2;
+    c.x = MAX(half + 2, MIN(bounds.size.width - half - 2, c.x));
+    c.y = MAX(half + 30, MIN(bounds.size.height - half - 10, c.y));
+    _ball.center = c;
+}
+
+- (void)flashHint:(NSString *)text
+{
+    NSString *old = _ball.caption.text;
+    _ball.caption.text = text;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([self->_state isEqualToString:@"rec"]) {
+            [self tick];
+        } else {
+            self->_ball.caption.text = old;
+        }
+    });
+}
+
+@end

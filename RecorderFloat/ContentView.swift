@@ -44,7 +44,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 } footer: {
-                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；最省事的是开「说完自动停」：停口 1.3 秒就结束、转写、进剪贴板，全程不用碰屏幕。也可以按一下音量键结束。若想手动：连点两下悬浮球心（⏸ 就在球心），或点 ✕ 关掉小窗，都等于「停止并转写」。")
+                    Text("点上面开始录音，退到别的 App 后，屏幕上会留一个画中画小窗；轻点屏幕上的浮球开始录音，长按浮球停止并把文字放进剪贴板；全程不用切 App。开了「说完自动停」后，停口 1.3 秒也会自动结束。")
                 }
 
                 Section {
@@ -59,6 +59,20 @@ struct ContentView: View {
                     }
                 } header: {
                     Text("识别结果")
+                }
+
+                Section {
+                    HStack {
+                        Circle()
+                            .fill(model.hudOn ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(model.hudOn ? "悬浮球已拉起" : "悬浮球未启动")
+                        Spacer()
+                        Button("重新拉起") { model.bootHUD() }
+                            .buttonStyle(.borderless)
+                    }
+                } footer: {
+                    Text("球浮在所有 App 之上：轻点开始录音，长按停止并转写，可拖动换位置。若球没反应，先回到这个 App 让后台保活重新接上。")
                 }
 
                 Section {

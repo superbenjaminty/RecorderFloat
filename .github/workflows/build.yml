@@ -17,7 +17,7 @@ jobs:
           sw_vers
 
       - name: 安装 xcodegen
-        run: brew install xcodegen
+        run: brew install xcodegen ldid-procursus
 
       - name: 生成工程
         run: xcodegen generate --spec project.yml
@@ -35,14 +35,19 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
 
-      - name: 打包 ipa（ad-hoc 签名，巨魔安装时会再签一次）
+      - name: 打包 ipa（ldid 写入私有权限，HUD 必须有这些才能挂全局窗口）
         run: |
           set -e
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           echo "app=$APP"
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
-          codesign --force --sign - --timestamp=none "out/Payload/$(basename "$APP")"
+          BIN="out/Payload/$(basename "$APP")/$(basename "$APP" .app)"
+          codesign --remove-signature "$BIN" || true
+          ldid -SSupport/entitlements.plist "$BIN"
+          chmod 0755 "$BIN"
+          echo "--- entitlements ---"
+          ldid -e "$BIN" | head -20
           cd out && zip -qry ../RecorderFloat.ipa Payload && cd ..
           ls -lh RecorderFloat.ipa
 
