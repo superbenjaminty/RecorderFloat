@@ -356,7 +356,7 @@ final class AppModel: ObservableObject {
             RFPostStatus("err 录音启动失败")
             Log.add("start FAIL \(e.domain)#\(e.code) \(e.localizedDescription)")
             let ss = AVAudioSession.sharedInstance()
-            Log.add("会话：\(ss.category.rawValue) active=\(ss.isActive) other=\(ss.isOtherAudioPlaying) perm=\(ss.recordPermission == .granted ? "granted" : "其他")")
+            Log.add("会话：\(ss.category.rawValue) other=\(ss.isOtherAudioPlaying) perm=\(ss.recordPermission == .granted ? "granted" : "其他")")
             if keepAlive?.isPlaying == false { keepAlive?.play() }
         }
         logText = Log.read()

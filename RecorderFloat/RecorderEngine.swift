@@ -37,12 +37,9 @@ final class RecorderEngine {
     private func configureSession() throws {
         let s = AVAudioSession.sharedInstance()
         if s.category == .playAndRecord {
-            if !s.isActive {
-                try s.setActive(true)
-                Log.add("session 复用 playAndRecord，重新激活")
-            } else {
-                Log.add("session 复用 playAndRecord（已激活）")
-            }
+            // isActive 不是公开属性，自己记：录音前无脑再置一次 active，代价很小
+            try s.setActive(true, options: [])
+            Log.add("session 复用 playAndRecord（保持 active）")
             return
         }
         // 只在还没切过去的时候切，且先释放旧会话
