@@ -181,7 +181,7 @@ final class AppModel: ObservableObject {
                     guard let name = parts.first.map(String.init) else { continue }
                     // 带时间戳：App 被挂起醒来后，别再执行几分钟前的旧命令
                     var age: TimeInterval = 0
-                    if parts.count > 1, let ts = Double(parts[1]) {
+                    if let last = raw.components(separatedBy: " ").last, let ts = Double(last) {
                         age = Date().timeIntervalSince1970 - ts
                     }
                     if age > 6 {
@@ -194,10 +194,14 @@ final class AppModel: ObservableObject {
                     case "stop": self.stop()
                     case "toggle": if self.isRecording { self.stop() } else { self.start() }
                     case "audio":
-                        // HUD（root）已经录好，这里只负责上传和进剪贴板
-                        let path = raw.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
-                        if path.isEmpty { Log.add("audio 命令缺少路径") }
-                        else { self.upload(audioPath: path) }
+                        // 行格式是 "audio <路径> <时间戳>"，路径里不能带上时间戳
+                        let comps = raw.components(separatedBy: " ")
+                        let path = comps.count > 1 ? comps[1] : ""
+                        if path.isEmpty || !FileManager.default.fileExists(atPath: path) {
+                            Log.add("audio 命令的文件不存在：\(path)")
+                        } else {
+                            self.upload(audioPath: path)
+                        }
                     default: break
                     }
                 }

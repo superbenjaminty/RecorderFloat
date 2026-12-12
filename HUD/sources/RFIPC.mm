@@ -84,7 +84,8 @@ void RFHudLog(NSString *msg)
         df = [NSDateFormatter new];
         df.dateFormat = @"MM-dd HH:mm:ss";
     });
-    NSString *line = [NSString stringWithFormat:@"%@ HUD %@\n", [df stringFromDate:[NSDate date]], msg];
+    NSString *body = [msg hasPrefix:@"HUD "] ? msg : [@"HUD " stringByAppendingString:msg];
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], body];
     NSString *path = @"/var/mobile/Library/Caches/com.recorderfloat.app.log";
     FILE *f = fopen(path.fileSystemRepresentation, "a");
     if (!f) return;
