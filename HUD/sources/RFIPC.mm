@@ -20,10 +20,12 @@ extern "C" int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t * __re
 
 NSString *const RFCmdNotify = @"com.recorderfloat.cmd";
 NSString *const RFStatusNotify = @"com.recorderfloat.status";
+NSString *const RFClipNotify = @"com.recorderfloat.clip";
 
 static NSString *const RFPIDFile = @"/var/mobile/Library/Caches/com.recorderfloat.hud.pid";
 static NSString *const RFCmdFile = @"/var/mobile/Library/Caches/com.recorderfloat.cmd";
 static NSString *const RFStatusFile = @"/var/mobile/Library/Caches/com.recorderfloat.status";
+static NSString *const RFClipFile = @"/var/mobile/Library/Caches/com.recorderfloat.clip";
 
 NSString *RFCachePath(NSString *name)
 {
@@ -108,6 +110,18 @@ void RFPostStatus(NSString *status)
 {
     RFWriteFile(RFStatusFile, status);
     notify_post(RFStatusNotify.UTF8String);
+}
+
+void RFPostClipText(NSString *text)
+{
+    RFWriteFile(RFClipFile, text ?: @"");
+    notify_post(RFClipNotify.UTF8String);
+}
+
+NSString *RFReadClipText(void)
+{
+    NSString *s = RFReadFile(RFClipFile);
+    return s.length ? s : nil;
 }
 
 #pragma mark - HUD 进程

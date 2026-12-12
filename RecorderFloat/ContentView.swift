@@ -74,6 +74,9 @@ struct ContentView: View {
                     Button("测试网关（看哪条路径通）") {
                         model.probeGateway()
                     }
+                    Button("写剪贴板测试（前台）") {
+                        model.testClipboardWrite()
+                    }
                     Button("读剪贴板（诊断）") {
                         model.readClipboard()
                     }

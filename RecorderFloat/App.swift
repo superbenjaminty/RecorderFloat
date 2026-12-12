@@ -436,10 +436,10 @@ final class AppModel: ObservableObject {
                 let before = pb.changeCount
                 pb.string = trimmed
                 let readBack = pb.string?.count ?? -1
-                Log.add("剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack)（原文字 \(trimmed.count) 字）")
-                if readBack != trimmed.count {
-                    Log.add("剪贴板回读不一致：别的 App 很可能粘不到")
-                }
+                Log.add("本进程剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack)（原文字 \(trimmed.count) 字）")
+                // 后台进程写不进系统剪贴板，交给 root 的 HUD 再写一次
+                RFPostClipText(trimmed)
+                Log.add("已把文字交给 HUD 写剪贴板")
                 status = "已复制到剪贴板"
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
@@ -467,6 +467,19 @@ final class AppModel: ObservableObject {
     func saveConfig() {
         Cfg.save(baseURL: baseURL, token: token, language: language)
         status = "已保存网关设置"
+    }
+
+    /// 前台写一次剪贴板，用来区分"身份问题"还是"后台问题"
+    func testClipboardWrite() {
+        let pb = UIPasteboard.general
+        let before = pb.changeCount
+        let probe = "RecorderFloat 剪贴板测试 \(Int(Date().timeIntervalSince1970))"
+        pb.string = probe
+        let back = pb.string ?? ""
+        let msg = "前台写剪贴板：changeCount \(before)->\(pb.changeCount) 回读 \(back.count) 字，一致=\(back == probe)"
+        status = back == probe ? "剪贴板前台写入正常" : "剪贴板前台写入失败"
+        logText = msg + "\n" + Log.read()
+        Log.add(msg)
     }
 
     /// 诊断：当场读一次系统剪贴板，看别的 App 能不能看到

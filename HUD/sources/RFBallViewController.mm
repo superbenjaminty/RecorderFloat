@@ -121,6 +121,22 @@ static const CGFloat kBallSize = 62.0;
         [weakSelf refreshFromStatus:NO];
     });
 
+    int clipToken = 0;
+    notify_register_dispatch(RFClipNotify.UTF8String, &clipToken, dispatch_get_main_queue(), ^(int t) {
+        NSString *text = RFReadClipText();
+        if (!text.length) return;
+        UIPasteboard *pb = [UIPasteboard generalPasteboard];
+        NSInteger before = pb.changeCount;
+        pb.string = text;
+        NSString *back = pb.string;
+        RFHudLog([NSString stringWithFormat:@"HUD 写剪贴板 changeCount %ld->%ld 回读 %lu 字（原文 %lu 字）",
+                  (long)before, (long)pb.changeCount,
+                  (unsigned long)back.length, (unsigned long)text.length]);
+        if (![back isEqualToString:text]) {
+            RFHudLog(@"HUD 剪贴板回读不一致");
+        }
+    });
+
     // notify 跨用户可能丢，所以再自带一个轮询兜底：状态文件变了就一定跟得上
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.3 repeats:YES block:^(NSTimer *timer) {
         [weakSelf tick];
