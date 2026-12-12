@@ -65,6 +65,10 @@ static const CGFloat kBallSize = 62.0;
 @end
 
 @interface RFBallViewController ()
+- (void)refreshFromStatus:(BOOL)force;
+- (void)applyState:(NSString *)state;
+- (void)flashHint:(NSString *)text keep:(NSTimeInterval)sec;
+- (void)tick;
 @end
 
 @implementation RFBallViewController {
@@ -72,7 +76,10 @@ static const CGFloat kBallSize = 62.0;
     RFBallView *_ball;
     NSTimer *_ticker;
     NSDate *_recordStart;
-    NSString *_state;      // idle / rec / busy
+    NSString *_state;      // idle / rec / busy / err
+    NSString *_lastRaw;    // 上次读到的状态文件内容
+    NSTimeInterval _stateSince;
+    BOOL _unconfirmed;     // 刚发过 start，还没等到 App 回报 rec
 }
 
 - (void)viewDidLoad
@@ -102,32 +109,43 @@ static const CGFloat kBallSize = 62.0;
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [_ball addGestureRecognizer:pan];
 
-    [self applyState:@"idle"];
+    _state = @"";
+    [self refreshFromStatus:YES];
+    RFHudLog(@"球已就位");
 
     __weak RFBallViewController *weakSelf = self;
     int token = 0;
     notify_register_dispatch(RFStatusNotify.UTF8String, &token, dispatch_get_main_queue(), ^(int t) {
-        [weakSelf refreshFromStatus];
+        [weakSelf refreshFromStatus:NO];
     });
 
-    _ticker = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+    // notify 跨用户可能丢，所以再自带一个轮询兜底：状态文件变了就一定跟得上
+    _ticker = [NSTimer scheduledTimerWithTimeInterval:0.3 repeats:YES block:^(NSTimer *timer) {
         [weakSelf tick];
     }];
 }
 
-- (void)refreshFromStatus
+- (void)refreshFromStatus:(BOOL)force
 {
-    NSString *status = RFReadStatus();
-    NSArray *parts = [status componentsSeparatedByString:@" "];
+    NSString *raw = RFReadStatus();
+    if (!force && [raw isEqualToString:_lastRaw]) return;
+    _lastRaw = raw;
+    NSArray *parts = [raw componentsSeparatedByString:@" "];
     NSString *kind = parts.firstObject ?: @"idle";
 
     if ([kind isEqualToString:@"rec"]) {
         double ts = parts.count > 1 ? [parts[1] doubleValue] : [[NSDate date] timeIntervalSince1970];
         _recordStart = [NSDate dateWithTimeIntervalSince1970:ts];
+        _unconfirmed = NO;
         [self applyState:@"rec"];
     } else if ([kind isEqualToString:@"busy"]) {
         _recordStart = nil;
         [self applyState:@"busy"];
+    } else if ([kind isEqualToString:@"err"]) {
+        _recordStart = nil;
+        NSString *msg = raw.length > 4 ? [raw substringFromIndex:4] : @"识别失败";
+        [self applyState:@"err"];
+        [self flashHint:msg keep:3.0];
     } else {
         _recordStart = nil;
         [self applyState:@"idle"];
@@ -149,6 +167,10 @@ static const CGFloat kBallSize = 62.0;
         color = [UIColor colorWithRed:0.95 green:0.62 blue:0.13 alpha:0.96];
         glyph = @"arrow.up.circle.fill";
         caption = @"上传中";
+    } else if ([state isEqualToString:@"err"]) {
+        color = [UIColor colorWithRed:0.78 green:0.20 blue:0.16 alpha:0.96];
+        glyph = @"exclamationmark.triangle.fill";
+        caption = @"失败";
     } else {
         color = [UIColor colorWithWhite:0.15 alpha:0.94];
         glyph = @"mic.fill";
@@ -163,14 +185,42 @@ static const CGFloat kBallSize = 62.0;
     _ball.icon.image = [UIImage systemImageNamed:glyph];
     _ball.icon.tintColor = [UIColor whiteColor];
     _ball.caption.text = caption;
+    _stateSince = [[NSDate date] timeIntervalSince1970];
 }
+
 
 - (void)tick
 {
-    if (![_state isEqualToString:@"rec"] || !_recordStart) return;
-    NSTimeInterval e = -[_recordStart timeIntervalSinceNow];
-    int total = (int)e;
-    _ball.caption.text = [NSString stringWithFormat:@"%d:%02d", total / 60, total % 60];
+    // 状态文件为准：HUD 单方面的乐观状态会被这里纠正
+    [self refreshFromStatus:NO];
+
+    NSTimeInterval since = [[NSDate date] timeIntervalSince1970] - _stateSince;
+
+    if ([_state isEqualToString:@"rec"]) {
+        if (_recordStart) {
+            int total = (int)(-[_recordStart timeIntervalSinceNow]);
+            _ball.caption.text = [NSString stringWithFormat:@"%d:%02d", total / 60, total % 60];
+        }
+        // 点了球但 App 四秒内没回报 rec：命令没被接住（App 被挂起或没在跑）
+        if (_unconfirmed && since > 4.0) {
+            _unconfirmed = NO;
+            RFHudLog([NSString stringWithFormat:@"start 未被确认，状态仍为 %@", _lastRaw]);
+            [self applyState:@"idle"];
+            [self flashHint:@"App 没响应" keep:3.0];
+        }
+        return;
+    }
+
+    if ([_state isEqualToString:@"busy"] && since > 60.0) {
+        RFHudLog(@"busy 超过 60s，判定超时");
+        [self applyState:@"idle"];
+        [self flashHint:@"上传超时" keep:3.0];
+        return;
+    }
+
+    if ([_state isEqualToString:@"err"] && since > 4.0) {
+        [self applyState:@"idle"];
+    }
 }
 
 #pragma mark - 手势
@@ -183,8 +233,11 @@ static const CGFloat kBallSize = 62.0;
         return;
     }
     RFSendCommand(@"start");
+    RFHudLog(@"点击 -> start");
     [self applyState:@"rec"];
     _recordStart = [NSDate date];
+    _stateSince = [[NSDate date] timeIntervalSince1970];
+    _unconfirmed = YES;
 }
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g
@@ -195,6 +248,7 @@ static const CGFloat kBallSize = 62.0;
         return;
     }
     RFSendCommand(@"stop");
+    RFHudLog(@"长按 -> stop");
     [self applyState:@"busy"];
     _recordStart = nil;
 }
@@ -214,13 +268,19 @@ static const CGFloat kBallSize = 62.0;
 
 - (void)flashHint:(NSString *)text
 {
+    [self flashHint:text keep:1.0];
+}
+
+- (void)flashHint:(NSString *)text keep:(NSTimeInterval)sec
+{
     NSString *old = _ball.caption.text;
-    _ball.caption.text = text;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    _ball.caption.text = [text length] > 8 ? [[text substringToIndex:8] stringByAppendingString:@"…"] : text;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if ([self->_state isEqualToString:@"rec"]) {
             [self tick];
-        } else {
+        } else if ([self->_state isEqualToString:@"idle"]) {
             self->_ball.caption.text = old;
+            [self applyState:@"idle"];
         }
     });
 }

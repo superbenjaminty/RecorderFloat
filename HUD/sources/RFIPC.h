@@ -20,7 +20,8 @@ NSString * _Nullable RFReadFile(NSString *path);
 
 // HUD 侧
 void RFSendCommand(NSString *cmd);       // start / stop / toggle
-NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy
+NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy / err <text>
+void RFHudLog(NSString *msg);            // HUD 进程写主日志，便于排查
 
 // 主 App 侧
 NSString * _Nullable RFReadPendingCommand(void);    // 读一次并清掉

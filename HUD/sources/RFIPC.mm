@@ -55,6 +55,24 @@ NSString *RFReadStatus(void)
     return s.length ? s : @"idle";
 }
 
+void RFHudLog(NSString *msg)
+{
+    static NSDateFormatter *df = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        df = [NSDateFormatter new];
+        df.dateFormat = @"MM-dd HH:mm:ss";
+    });
+    NSString *line = [NSString stringWithFormat:@"%@ HUD %@\n", [df stringFromDate:[NSDate date]], msg];
+    NSString *path = @"/var/mobile/Library/Caches/com.recorderfloat.app.log";
+    FILE *f = fopen(path.fileSystemRepresentation, "a");
+    if (!f) return;
+    fputs(line.UTF8String, f);
+    fclose(f);
+    chmod(path.fileSystemRepresentation, 0666);
+    os_log(OS_LOG_DEFAULT, "[RF] HUD %{public}@", msg);
+}
+
 NSString *RFReadPendingCommand(void)
 {
     NSString *s = RFReadFile(RFCmdFile);

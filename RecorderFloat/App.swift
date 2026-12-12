@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import UserNotifications
 
@@ -281,6 +282,7 @@ final class AppModel: ObservableObject {
         } catch {
             let e = error as NSError
             status = "启动失败：\(e.localizedDescription) [\(e.domain)#\(e.code)]"
+            RFPostStatus("err 录音启动失败")
             Log.add("start FAIL \(e.domain)#\(e.code) \(e.localizedDescription)")
             Log.add("会话：\(AVAudioSession.sharedInstance().category.rawValue) other=\(AVAudioSession.sharedInstance().isOtherAudioPlaying) perm=\(AVAudioSession.sharedInstance().recordPermission.rawValue)")
             if keepAlive?.isPlaying == false { keepAlive?.play() }
@@ -294,33 +296,46 @@ final class AppModel: ObservableObject {
         volumeWatch?.invalidate()
         volumeWatch = nil
         let url = engine.stop()
-        RFPostStatus("busy")
         status = "识别中…"
         busy = true
+
+        // 关键：录音一停就没有音频了，后台 App 会在几秒内被挂起，上传就卡在“上传中”。
+        // 所以立刻把静音保活接回来，再向系统要一段后台时间兜住整个上传。
+        if keepAlive?.isPlaying == false { keepAlive?.play() }
+        let bgTask = UIApplication.shared.beginBackgroundTask(withName: "rf-upload") { }
+        RFPostStatus("busy")
         logText = Log.read()
 
         guard let audio = url else {
             busy = false
             status = "没有录音文件"
+            RFPostStatus("err 没有录音文件")
+            UIApplication.shared.endBackgroundTask(bgTask)
             pip.stop()
             return
         }
 
         Task {
+            let t0 = Date()
             defer {
                 busy = false
-                keepAlive?.play()
+                UIApplication.shared.endBackgroundTask(bgTask)
                 try? FileManager.default.removeItem(at: audio)
                 logText = Log.read()
+                Log.add("上传流程结束，耗时 \(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
             }
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: audio.path),
-               let size = (attrs[.size] as? NSNumber)?.intValue, size < 800 {
+            let size = (try? FileManager.default.attributesOfItem(atPath: audio.path))?[.size] as? NSNumber
+            let bytes = size?.intValue ?? 0
+            if bytes < 800 {
                 status = "录得太短了"
+                RFPostStatus("err 录得太短")
+                Log.add("放弃上传：\(bytes) bytes")
                 pip.stop()
                 return
             }
             do {
-                let text = try await SpeechClient.transcribe(audioFile: audio)
+                Log.add("上传开始 \(bytes) bytes")
+                let text = try await SpeechClient.transcribe(audioFile: audio, timeout: 25)
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 result = trimmed
                 UIPasteboard.general.string = trimmed
@@ -330,7 +345,7 @@ final class AppModel: ObservableObject {
                 Notifier.post("已复制到剪贴板", String(trimmed.prefix(80)))
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
-                RFPostStatus("idle")
+                RFPostStatus("err \(error.localizedDescription)")
                 Log.add("stt FAIL \(error.localizedDescription)")
                 Notifier.post("识别失败", error.localizedDescription)
             }
