@@ -23,17 +23,86 @@ public func RFStartAppMain() {
 
 /// 结果回执：你在别的 App 里，看不到悬浮录音的界面，靠一条横幅告诉你"已经复制好了"。
 enum Notifier {
+    static let category = "rf.result"
+    static let copyAction = "rf.copy"
+
     static func request() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        let center = UNUserNotificationCenter.current()
+        let copy = UNNotificationAction(identifier: copyAction, title: "复制到剪贴板", options: [.foreground])
+        let cat = UNNotificationCategory(identifier: category, actions: [copy],
+                                         intentIdentifiers: [], options: [])
+        center.setNotificationCategories([cat])
+        center.delegate = NotificationDelegate.shared
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    static func post(_ title: String, _ body: String) {
+    static func post(_ title: String, _ body: String, fullText: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
+        content.categoryIdentifier = category
+        if let t = fullText { content.userInfo = ["text": t] }
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+}
+
+/// 点通知里的"复制到剪贴板"时，系统会把 App 拉到前台 —— 只有这一刻写剪贴板才生效。
+/// 写完立刻跳回刚才那个 App，用户只多按一次。
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationDelegate()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let content = response.notification.request.content
+        let text = (content.userInfo["text"] as? String) ?? content.body
+        if response.actionIdentifier == Notifier.copyAction || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            let pb = UIPasteboard.general
+            let before = pb.changeCount
+            pb.string = text
+            Log.add("通知复制：\(text.count) 字 changeCount \(before)->\(pb.changeCount) 回读=\(pb.string?.count ?? -1)")
+            Notifier.post("已复制", String(text.prefix(30)))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                Self.returnToPreviousApp()
+            }
+        }
+        completionHandler()
+    }
+
+    /// 用私有接口把用户送回去；拿不到就什么也不做（用户自己划回去）
+    static func returnToPreviousApp() {
+        let path = "/var/mobile/Library/Caches/com.recorderfloat.front"
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        let bid = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty, bid != "com.recorderfloat.app" else {
+            Log.add("没有可返回的 App（front=\(bid)）")
+            return
+        }
+        guard let cls = NSClassFromString("LSApplicationWorkspace") as AnyObject? else {
+            Log.add("LSApplicationWorkspace 不可用")
+            return
+        }
+        let selWS = NSSelectorFromString("defaultWorkspace")
+        guard cls.responds(to: selWS), let ws = cls.perform(selWS)?.takeUnretainedValue() else {
+            Log.add("defaultWorkspace 调用失败")
+            return
+        }
+        let selOpen = NSSelectorFromString("openApplicationWithBundleID:")
+        let obj = ws as AnyObject
+        guard obj.responds(to: selOpen) else {
+            Log.add("openApplicationWithBundleID: 不可用")
+            return
+        }
+        _ = obj.perform(selOpen, with: bid)
+        Log.add("尝试跳回 \(bid)")
     }
 }
 
@@ -73,8 +142,7 @@ final class AppModel: ObservableObject {
 
     init() {
         Notifier.request()
-        Log.add("沙盒身份测试版：悬浮球已停用，caches=\(RFPath.cacheRoot)")
-        // bootHUD()  // 本版用于验证沙盒身份下的剪贴板写入，HUD 需要特权身份，暂不启动
+        bootHUD()
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
         }
@@ -115,9 +183,8 @@ final class AppModel: ObservableObject {
         Log.add("进入后台 changeCount=\(pb.changeCount) items=\(pb.numberOfItems) state=\(UIApplication.shared.applicationState.rawValue)")
         bgProbeTimer?.invalidate()
         bgProbeCount = 0
-        bgProbeTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.bgProbeWrite() }
-        }
+        // 只是留一行状态，方便对照日志
+        _ = bgProbeCount
     }
 
     private func bgProbeWrite() {
@@ -469,18 +536,12 @@ final class AppModel: ObservableObject {
                 let text = try await SpeechClient.transcribe(audioFile: audio, timeout: 25)
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 result = trimmed
-                let pb = UIPasteboard.general
-                let before = pb.changeCount
-                pb.string = trimmed
-                let readBack = pb.string?.count ?? -1
-                Log.add("本进程剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack) state=\(UIApplication.shared.applicationState.rawValue) main=\(Thread.isMainThread)（原文字 \(trimmed.count) 字）")
-                // 后台进程写不进系统剪贴板（连接会被系统作废），交给普通身份的子进程写
-                RFPostClipText(trimmed)
-                _ = writeClipboardViaHelper(trimmed)
+                // iOS 只允许前台 App 写通用剪贴板（后台写会被直接拒），
+                // 所以这里不再尝试后台写入，改由通知里的"复制到剪贴板"动作在前台完成。
                 status = "已复制到剪贴板"
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
-                Notifier.post("已复制到剪贴板", String(trimmed.prefix(80)))
+                Notifier.post("识别完成 · 点“复制到剪贴板”", String(trimmed.prefix(60)), fullText: trimmed)
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
                 RFPostStatus("err \(error.localizedDescription)")

@@ -44,7 +44,7 @@ jobs:
           cp -R "$APP" out/Payload/
           BIN="out/Payload/$(basename "$APP")/$(basename "$APP" .app)"
           codesign --remove-signature "$BIN" || true
-          ldid -SSupport/app-entitlements.plist "$BIN"
+          ldid -SSupport/entitlements.plist "$BIN"
           chmod 0755 "$BIN"
 
           echo "--- entitlements ---"

@@ -7,6 +7,7 @@
 #import "RFIPC.h"
 #import "RFRecorder.h"
 #import <notify.h>
+#import <dlfcn.h>
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kBallSize = 62.0;
@@ -120,6 +121,19 @@ static const CGFloat kBallSize = 62.0;
     notify_register_dispatch(RFStatusNotify.UTF8String, &token, dispatch_get_main_queue(), ^(int t) {
         [weakSelf refreshFromStatus:NO];
     });
+
+    // 记录"用户当前在哪个 App"，供主 App 复制完把用户送回去
+    [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+        static NSString *last = nil;
+        NSString *bid = RFFrontmostBundleID();
+        if (!bid.length || [bid isEqualToString:last]) return;
+        last = bid;
+        if ([bid isEqualToString:@"com.recorderfloat.app"]) return;
+        NSString *path = @"/var/mobile/Library/Caches/com.recorderfloat.front";
+        if ([bid writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+            chmod(path.fileSystemRepresentation, 0666);
+        }
+    }];
 
     int clipToken = 0;
     notify_register_dispatch(RFClipNotify.UTF8String, &clipToken, dispatch_get_main_queue(), ^(int t) {
@@ -339,3 +353,20 @@ static const CGFloat kBallSize = 62.0;
 }
 
 @end
+static NSString *RFFrontmostBundleID(void)
+{
+    static void *handle = NULL;
+    static NSString *(*f1)(void) = NULL;
+    static NSString *(*f2)(void) = NULL;
+    if (!handle) {
+        handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (handle) {
+            f1 = (NSString *(*)(void))dlsym(handle, "SBFrontmostApplicationDisplayIdentifier");
+            f2 = (NSString *(*)(void))dlsym(handle, "SBSCopyFrontmostApplicationDisplayIdentifier");
+            RFHudLog([NSString stringWithFormat:@"前台查询符号 f1=%d f2=%d", f1 != NULL, f2 != NULL]);
+        }
+    }
+    if (f1) return f1();
+    if (f2) return f2();
+    return nil;
+}
