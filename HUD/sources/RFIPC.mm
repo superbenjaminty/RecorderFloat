@@ -23,11 +23,13 @@ extern "C" int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t * __re
 NSString *const RFCmdNotify = @"com.recorderfloat.cmd";
 NSString *const RFStatusNotify = @"com.recorderfloat.status";
 NSString *const RFClipNotify = @"com.recorderfloat.clip";
+NSString *const RFHudCmdNotify = @"com.recorderfloat.hudcmd";
 
 static NSString *const RFPIDFile = @"/var/mobile/Library/Caches/com.recorderfloat.hud.pid";
 static NSString *const RFCmdFile = @"/var/mobile/Library/Caches/com.recorderfloat.cmd";
 static NSString *const RFStatusFile = @"/var/mobile/Library/Caches/com.recorderfloat.status";
 static NSString *const RFClipFile = @"/var/mobile/Library/Caches/com.recorderfloat.clip";
+static NSString *const RFHudCmdFile = @"/var/mobile/Library/Caches/com.recorderfloat.hudcmd";
 
 NSString *RFCachePath(NSString *name)
 {
@@ -112,6 +114,19 @@ void RFPostStatus(NSString *status)
 {
     RFWriteFile(RFStatusFile, status);
     notify_post(RFStatusNotify.UTF8String);
+}
+
+void RFPostHUDCommand(NSString *cmd)
+{
+    RFWriteFile(RFHudCmdFile, cmd ?: @"");
+    chmod(RFHudCmdFile.fileSystemRepresentation, 0666);
+    notify_post(RFHudCmdNotify.UTF8String);
+}
+
+NSString *RFReadHUDCommand(void)
+{
+    NSString *s = RFReadFile(RFHudCmdFile);
+    return s.length ? s : nil;
 }
 
 void RFPostClipText(NSString *text)

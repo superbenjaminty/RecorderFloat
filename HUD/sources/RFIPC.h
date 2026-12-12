@@ -23,6 +23,11 @@ void RFSendCommand(NSString *cmd);       // start / stop / toggle
 NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy / err <text>
 void RFHudLog(NSString *msg);            // HUD 进程写主日志，便于排查
 
+// App -> HUD 的命令（快捷指令走本地接口触发开始/停止）
+extern NSString *const RFHudCmdNotify;
+void RFPostHUDCommand(NSString *cmd);
+NSString * _Nullable RFReadHUDCommand(void);
+
 // 剪贴板：主 App 后台写不进系统剪贴板（changeCount 被重置），改由 root 的 HUD 写
 extern NSString *const RFClipNotify;
 void RFPostClipText(NSString *text);     // 主 App 调用：把文本交给 HUD

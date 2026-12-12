@@ -118,6 +118,8 @@ final class AppModel: ObservableObject {
     @Published var token = Cfg.token
     @Published var language = Cfg.language
     @Published var logText = ""
+    /// 给快捷指令轮询的状态：idle / rec / busy / done / err
+    @Published var phase = "idle"
     /// 麦克风常开：否则 iOS 16 不让在后台开麦，球的"开始"会失败
     @Published var alwaysMic = UserDefaults.standard.object(forKey: "alwaysMic") as? Bool ?? false {
         didSet {
@@ -142,6 +144,11 @@ final class AppModel: ObservableObject {
 
     init() {
         Notifier.request()
+        LocalServer.shared.handler = { [weak self] path in
+            guard let self = self else { return ("text/plain", "") }
+            return DispatchQueue.main.sync { self.route(path) }
+        }
+        LocalServer.shared.start()
         bootHUD()
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
@@ -160,7 +167,6 @@ final class AppModel: ObservableObject {
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.applyMicMode()
-                self?.consumePendingOnForeground()
                 self?.bgProbeTimer?.invalidate(); self?.bgProbeTimer = nil
             }
         }
@@ -298,6 +304,7 @@ final class AppModel: ObservableObject {
                     case "stop": self.stop()
                     case "toggle": if self.isRecording { self.stop() } else { self.start() }
                     case "audio":
+                        self.phase = "busy"
                         // 行格式是 "audio <路径> <时间戳>"，路径里不能带上时间戳
                         let comps = raw.components(separatedBy: " ")
                         let path = comps.count > 1 ? comps[1] : ""
@@ -538,15 +545,15 @@ final class AppModel: ObservableObject {
                 result = trimmed
                 // iOS 只允许前台 App 写通用剪贴板（后台写会被直接拒），
                 // 所以这里不再尝试后台写入，改由通知里的"复制到剪贴板"动作在前台完成。
-                status = "已复制到剪贴板"
+                status = "文字已就绪"
+                phase = "done"
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
-                Notifier.post("识别完成 · 点“复制到剪贴板”", String(trimmed.prefix(60)), fullText: trimmed)
-                // 通知是兜底：正常走"自己露一下脸 → 写剪贴板 → 跳回原 App"
-                writePending(trimmed)
-                selfForeground()
+                Notifier.post("识别完成", String(trimmed.prefix(60)), fullText: trimmed)
+                // 复制由快捷指令完成（它是后台唯一能写剪贴板的进程），通知只作提示
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
+                phase = "err"
                 RFPostStatus("err \(error.localizedDescription)")
                 Log.add("stt FAIL \(error.localizedDescription)")
                 Notifier.post("识别失败", error.localizedDescription)
@@ -563,6 +570,33 @@ final class AppModel: ObservableObject {
         logText = Log.read()
     }
 
+
+    // MARK: - 快捷指令用的本地接口
+
+    func route(_ path: String) -> (String, String) {
+        let p = path.split(separator: "?").first.map(String.init) ?? path
+        switch p {
+        case "/start":
+            RFPostHUDCommand("start")
+            phase = "rec"
+            result = ""
+            Log.add("本地接口 /start")
+            return ("text/plain", "start")
+        case "/stop":
+            RFPostHUDCommand("stop")
+            phase = "busy"
+            Log.add("本地接口 /stop")
+            return ("text/plain", "stop")
+        case "/status":
+            return ("text/plain", phase)
+        case "/last":
+            return ("text/plain", result)
+        case "/ping":
+            return ("text/plain", "recorderfloat")
+        default:
+            return ("text/plain", "recorderfloat ok")
+        }
+    }
 
     // MARK: - 前台补写剪贴板
 

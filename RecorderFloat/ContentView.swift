@@ -74,9 +74,8 @@ struct ContentView: View {
                     Button("测试网关（看哪条路径通）") {
                         model.probeGateway()
                     }
-                    Button("写剪贴板测试（前台）") {
-                        model.testClipboardWrite()
-                    }
+                    Label("本地接口 http://127.0.0.1:8765  状态 \(model.phase)", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.footnote)
                     Button("读剪贴板（诊断）") {
                         model.readClipboard()
                     }

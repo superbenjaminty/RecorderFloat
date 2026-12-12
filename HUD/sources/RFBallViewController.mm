@@ -129,6 +129,19 @@ static const CGFloat kBallSize = 62.0;
         RFPostHUDHeartbeat();
     }];
 
+    // 快捷指令（经本地接口）发来的 start / stop
+    int hudCmdToken = 0;
+    notify_register_dispatch(RFHudCmdNotify.UTF8String, &hudCmdToken, dispatch_get_main_queue(), ^(int t) {
+        NSString *cmd = RFReadHUDCommand();
+        if (!cmd.length) return;
+        RFHudLog([NSString stringWithFormat:@"本地接口命令 %@", cmd]);
+        if ([cmd isEqualToString:@"start"]) {
+            [self onTap];
+        } else if ([cmd isEqualToString:@"stop"]) {
+            [self onLongPress:nil];
+        }
+    });
+
     int clipToken = 0;
     notify_register_dispatch(RFClipNotify.UTF8String, &clipToken, dispatch_get_main_queue(), ^(int t) {
         NSString *text = RFReadClipText();
