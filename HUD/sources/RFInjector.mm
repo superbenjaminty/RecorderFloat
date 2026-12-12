@@ -1,6 +1,7 @@
 #import "RFInjector.h"
 #import "RFIPC.h"
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
 #import <UIKit/UIKit.h>
 
 // USB HID 键盘用量号：V = 0x19，左 GUI(⌘) = 0xE3
@@ -108,26 +109,65 @@ static RFAXCopyAttrFn gAXCopyAttr = NULL;
 static RFAXSetAttrFn gAXSetAttr = NULL;
 static BOOL gAXLoaded = NO;
 
+// 符号可能在任何已加载的镜像里（UIKit 的辅助功能栈会带进来），也可能要显式 dlopen。
+// 先扫进程内所有镜像，再按候选路径挨个开，找到哪个就记哪个。
+static void *RFFindSymbol(const char *name, NSString **where)
+{
+    void *sym = dlsym(RTLD_DEFAULT, name);
+    if (sym) {
+        *where = @"RTLD_DEFAULT";
+        return sym;
+    }
+
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *img = _dyld_get_image_name(i);
+        if (!img) continue;
+        void *h = dlopen(img, RTLD_LAZY);
+        if (!h) continue;
+        sym = dlsym(h, name);
+        if (sym) {
+            *where = [NSString stringWithUTF8String:img];
+            return sym;
+        }
+    }
+
+    const char *paths[] = {
+        "/usr/lib/libAccessibility.dylib",
+        "/System/Library/PrivateFrameworks/Accessibility.framework/Accessibility",
+        "/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities",
+        "/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime",
+        "/System/Library/PrivateFrameworks/AccessibilitySharedSupport.framework/AccessibilitySharedSupport",
+        "/System/Library/PrivateFrameworks/AccessibilityUIUtilities.framework/AccessibilityUIUtilities",
+        "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/AccessibilityPlatformTranslation",
+        "/System/Library/PrivateFrameworks/AccessibilitySettingsLoader.framework/AccessibilitySettingsLoader",
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        void *h = dlopen(paths[i], RTLD_LAZY);
+        if (!h) continue;
+        sym = dlsym(h, name);
+        if (sym) {
+            *where = [NSString stringWithUTF8String:paths[i]];
+            return sym;
+        }
+    }
+    *where = nil;
+    return NULL;
+}
+
 static void RFAXLoad(void)
 {
     if (gAXLoaded) return;
     gAXLoaded = YES;
 
-    const char *paths[] = {
-        "/System/Library/PrivateFrameworks/Accessibility.framework/Accessibility",
-        "/usr/lib/libAccessibility.dylib",
-    };
-    void *h = NULL;
-    for (int i = 0; i < 2 && !h; i++) h = dlopen(paths[i], RTLD_LAZY);
-    if (!h) {
-        RFHudLog(@"AX：Accessibility 打不开");
-        return;
-    }
-    *(void **)(&gAXSystemWide) = dlsym(h, "AXUIElementCreateSystemWide");
-    *(void **)(&gAXCopyAttr) = dlsym(h, "AXUIElementCopyAttributeValue");
-    *(void **)(&gAXSetAttr) = dlsym(h, "AXUIElementSetAttributeValue");
-    RFHudLog([NSString stringWithFormat:@"AX 就绪 sys=%d copy=%d set=%d",
-              gAXSystemWide != NULL, gAXCopyAttr != NULL, gAXSetAttr != NULL]);
+    NSString *where1 = nil, *where2 = nil, *where3 = nil;
+    *(void **)(&gAXSystemWide) = RFFindSymbol("AXUIElementCreateSystemWide", &where1);
+    *(void **)(&gAXCopyAttr) = RFFindSymbol("AXUIElementCopyAttributeValue", &where2);
+    *(void **)(&gAXSetAttr) = RFFindSymbol("AXUIElementSetAttributeValue", &where3);
+    RFHudLog([NSString stringWithFormat:@"AX 就绪 sys=%d copy=%d set=%d 来源=%@",
+              gAXSystemWide != NULL, gAXCopyAttr != NULL, gAXSetAttr != NULL, where1 ?: @"(未找到)"]);
+    (void)where2;
+    (void)where3;
 }
 
 BOOL RFInjectSelectedText(NSString *text)
