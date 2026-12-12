@@ -6,6 +6,7 @@
 #import "RFRecorder.h"
 #import "RFIPC.h"
 #import <AVFoundation/AVFoundation.h>
+#import <sys/stat.h>
 
 @implementation RFRecorder {
     AVAudioEngine *_engine;
