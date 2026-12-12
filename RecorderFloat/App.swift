@@ -473,9 +473,9 @@ final class AppModel: ObservableObject {
                 pb.string = trimmed
                 let readBack = pb.string?.count ?? -1
                 Log.add("本进程剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack) state=\(UIApplication.shared.applicationState.rawValue) main=\(Thread.isMainThread)（原文字 \(trimmed.count) 字）")
-                // 后台进程写不进系统剪贴板，交给 root 的 HUD 再写一次
+                // 后台进程写不进系统剪贴板（连接会被系统作废），交给普通身份的子进程写
                 RFPostClipText(trimmed)
-                Log.add("已把文字交给 HUD 写剪贴板")
+                _ = writeClipboardViaHelper(trimmed)
                 status = "已复制到剪贴板"
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
@@ -496,6 +496,48 @@ final class AppModel: ObservableObject {
         pip.stop()
         status = "已取消"
         logText = Log.read()
+    }
+
+
+    // MARK: - 剪贴板子进程
+
+    /// 后台进程自己写系统剪贴板会被拒（changeCount 直接归零），
+    /// 所以 spawn 一个只带 application-identifier 的普通身份子进程去写。
+    @discardableResult
+    func writeClipboardViaHelper(_ text: String) -> Bool {
+        let helper = Bundle.main.bundlePath + "/rfclip"
+        guard FileManager.default.isExecutableFile(atPath: helper) else {
+            Log.add("rfclip 不存在，跳过：\(helper)")
+            return false
+        }
+        let logFD = open(RFPath.cache("com.recorderfloat.app.log"), O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        if logFD >= 0 {
+            posix_spawn_file_actions_adddup2(&actions, logFD, 1)
+            posix_spawn_file_actions_adddup2(&actions, logFD, 2)
+        }
+        var args: [UnsafeMutablePointer<CChar>?] = [strdup(helper), strdup(text), nil]
+        var pid = pid_t()
+        let rc = args.withUnsafeBufferPointer { buf in
+            posix_spawn(&pid, helper, &actions, nil, buf.baseAddress, environ)
+        }
+        posix_spawn_file_actions_destroy(&actions)
+        if logFD >= 0 { close(logFD) }
+        for a in args where a != nil { free(a) }
+        guard rc == 0 else {
+            Log.add("rfclip 起不来 rc=\(rc)")
+            return false
+        }
+        var st: Int32 = 0
+        var waited = 0
+        while waited < 40 {
+            if waitpid(pid, &st, WNOHANG) == pid { break }
+            usleep(100_000)
+            waited += 1
+        }
+        Log.add("rfclip 结束 status=\(st) pid=\(pid)")
+        return true
     }
 
     // MARK: - 配置

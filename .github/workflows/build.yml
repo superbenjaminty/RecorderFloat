@@ -46,6 +46,19 @@ jobs:
           codesign --remove-signature "$BIN" || true
           ldid -SSupport/entitlements.plist "$BIN"
           chmod 0755 "$BIN"
+
+          # 剪贴板子进程：普通身份（不带 platform-application / no-sandbox），
+          # 因为后台的特权进程连不上 pasteboardd
+          CONTENT_DIR="$(dirname "$BIN")"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK" -mios-version-min=16.0 -O2 \
+            -fobjc-arc -framework Foundation -framework UIKit \
+            HUD/sources/RFClipTool.m -o "$CONTENT_DIR/rfclip"
+          codesign --remove-signature "$CONTENT_DIR/rfclip" || true
+          ldid -SSupport/clip-entitlements.plist "$CONTENT_DIR/rfclip"
+          chmod 0755 "$CONTENT_DIR/rfclip"
+          echo "--- rfclip entitlements ---"
+          ldid -e "$CONTENT_DIR/rfclip"
           echo "--- entitlements ---"
           ldid -e "$BIN" | head -20
           cd out && zip -qry ../RecorderFloat.ipa Payload && cd ..
