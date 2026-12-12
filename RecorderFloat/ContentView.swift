@@ -95,6 +95,9 @@ struct ContentView: View {
                         Spacer()
                         Button("重新拉起") { model.bootHUD() }
                             .buttonStyle(.borderless)
+                        Button("结束悬浮球") { model.killHUD() }
+                            .buttonStyle(.borderless)
+                            .foregroundColor(.red)
                     }
                 } footer: {
                     Text("球浮在所有 App 之上：轻点开始录音，长按停止并转写，可拖动换位置。若球没反应，先回到这个 App 让后台保活重新接上。")

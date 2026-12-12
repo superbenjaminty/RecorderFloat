@@ -163,6 +163,10 @@ static const CGFloat kBallSize = 62.0;
             [self setBallVisible:YES];
         } else if ([cmd isEqualToString:@"hide"]) {
             [self applyState:@"idle"];
+        } else if ([cmd isEqualToString:@"quit"]) {
+            RFHudLog(@"收到 quit，悬浮球退出");
+            unlink("/var/mobile/Library/Caches/com.recorderfloat.hud.pid");
+            exit(0);
         }
     });
 
@@ -190,6 +194,17 @@ static const CGFloat kBallSize = 62.0;
     [api setPhase:@"idle" reply:@""];
     BOOL apiOK = [api startOnPort:8765];
     RFHudLog(apiOK ? @"HUD 本地接口就绪 http://127.0.0.1:8765" : @"HUD 本地接口监听失败 8765");
+
+    // 自尽哨兵：App 被卸载后本进程的可执行文件会被删掉，
+    // 这时候留着球没有意义（也没人能指挥它），自己退出
+    [NSTimer scheduledTimerWithTimeInterval:20.0 repeats:YES block:^(NSTimer *t) {
+        NSString *exe = NSProcessInfo.processInfo.arguments.firstObject;
+        if (exe.length && ![[NSFileManager defaultManager] fileExistsAtPath:exe]) {
+            RFHudLog(@"自己的可执行文件已消失（App 已卸载），悬浮球退出");
+            unlink("/var/mobile/Library/Caches/com.recorderfloat.hud.pid");
+            exit(0);
+        }
+    }];
 
     // notify 跨用户可能丢，所以再自带一个轮询兜底：状态文件变了就一定跟得上
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.3 repeats:YES block:^(NSTimer *timer) {

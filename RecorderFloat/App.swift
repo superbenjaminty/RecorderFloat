@@ -574,6 +574,17 @@ final class AppModel: ObservableObject {
     }
 
 
+    /// 强杀悬浮球：App 是普通身份，杀不动 root 进程，
+    /// 所以借 root 身份跑一次 `-exit` 子命令（老版本也认这个开关）。
+    func killHUD() {
+        Log.add("请求结束悬浮球")
+        _ = RFKillHUDBySelf()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            self.hudOn = false
+            self.refreshLog()
+        }
+    }
+
     // MARK: - 清理残留实例
 
     /// 老版本死锁后进程会一直占着 8765，新进程永远绑不上。

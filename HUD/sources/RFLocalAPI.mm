@@ -146,6 +146,15 @@
     if ([path isEqualToString:@"/last"]) {
         return [self currentReply];
     }
+    if ([path isEqualToString:@"/quit"]) {
+        RFHudLog(@"HUD 接口 /quit");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            unlink("/var/mobile/Library/Caches/com.recorderfloat.hud.pid");
+            exit(0);
+        });
+        return @"bye";
+    }
     if ([path isEqualToString:@"/ping"]) {
         return @"recorderfloat";
     }

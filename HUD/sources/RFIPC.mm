@@ -181,6 +181,25 @@ void RFPostHUDHeartbeat(void)
     chmod(RFPIDFile.fileSystemRepresentation, 0666);
 }
 
+BOOL RFKillHUDBySelf(void)
+{
+    NSString *exe = RFExecutablePath();
+    const char *path = exe.fileSystemRepresentation;
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#if !TARGET_OS_SIMULATOR
+    posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    posix_spawnattr_set_persona_uid_np(&attr, 0);
+    posix_spawnattr_set_persona_gid_np(&attr, 0);
+#endif
+    pid_t pid = 0;
+    const char *args[] = { path, "-exit", NULL };
+    int rc = posix_spawn(&pid, path, NULL, &attr, (char **)args, environ);
+    posix_spawnattr_destroy(&attr);
+    RFHudLog([NSString stringWithFormat:@"执行 -exit 强杀球 rc=%d pid=%d", rc, pid]);
+    return rc == 0;
+}
+
 BOOL RFStartHUD(void)
 {
     NSString *exe = RFExecutablePath();
