@@ -1,0 +1,16 @@
+#ifdef __OBJC__
+    #import <Foundation/Foundation.h>
+    #import <UIKit/UIKit.h>
+    #import <os/log.h>
+
+    #define JBROOT_PATH_CSTRING(cPath) cPath
+    #define JBROOT_PATH_NSSTRING(nsPath) nsPath
+
+    #define log_debug os_log_debug
+    #define log_info os_log_info
+    #define log_error os_log_error
+#endif
+
+#define FADE_OUT_DURATION 0.25
+#define NOTIFY_LAUNCHED_HUD "com.recorderfloat.hud.launched"
+#define NOTIFY_DISMISSAL_HUD "com.recorderfloat.hud.dismissal"

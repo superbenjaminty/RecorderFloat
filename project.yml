@@ -45,6 +45,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.recorderfloat.app
         CLANG_ENABLE_OBJC_ARC: YES
         SWIFT_OBJC_BRIDGING_HEADER: Support/Bridging.h
+        GCC_PREFIX_HEADER: Support/hud-prefix.pch
+        GCC_PRECOMPILE_PREFIX_HEADER: YES
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/HUD/headers
           - $(SRCROOT)/HUD/sources
