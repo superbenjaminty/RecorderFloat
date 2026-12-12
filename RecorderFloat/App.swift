@@ -160,8 +160,7 @@ final class AppModel: ObservableObject {
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.applyMicMode()
-                let pb = UIPasteboard.general
-                Log.add("回到前台 changeCount=\(pb.changeCount) items=\(pb.numberOfItems)")
+                self?.consumePendingOnForeground()
                 self?.bgProbeTimer?.invalidate(); self?.bgProbeTimer = nil
             }
         }
@@ -542,6 +541,9 @@ final class AppModel: ObservableObject {
                 RFPostStatus("idle")
                 Log.add("stt ok: \(trimmed.prefix(40))")
                 Notifier.post("识别完成 · 点“复制到剪贴板”", String(trimmed.prefix(60)), fullText: trimmed)
+                // 通知是兜底：正常走"自己露一下脸 → 写剪贴板 → 跳回原 App"
+                writePending(trimmed)
+                selfForeground()
             } catch {
                 status = "识别失败：\(error.localizedDescription)"
                 RFPostStatus("err \(error.localizedDescription)")
@@ -560,6 +562,51 @@ final class AppModel: ObservableObject {
         logText = Log.read()
     }
 
+
+    // MARK: - 前台补写剪贴板
+
+    private var pendingPath: String { RFPath.cache("com.recorderfloat.pending") }
+
+    private func writePending(_ text: String) {
+        try? text.write(toFile: pendingPath, atomically: true, encoding: .utf8)
+    }
+
+    /// 被拉到前台后：把待复制文本写进剪贴板，然后跳回原来的 App
+    private func consumePendingOnForeground() {
+        guard let text = try? String(contentsOfFile: pendingPath, encoding: .utf8), !text.isEmpty else {
+            Log.add("回到前台：没有待复制文本")
+            return
+        }
+        let pb = UIPasteboard.general
+        let before = pb.changeCount
+        pb.string = text
+        Log.add("前台补写剪贴板 \(text.count) 字 changeCount \(before)->\(pb.changeCount) 回读=\(pb.string?.count ?? -1)")
+        try? FileManager.default.removeItem(atPath: pendingPath)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NotificationDelegate.returnToPreviousApp()
+        }
+    }
+
+    /// 让 App 自己到前台（TrollStore 特权环境下可行），这样才允许写剪贴板
+    private func selfForeground() {
+        guard let cls = NSClassFromString("LSApplicationWorkspace") as AnyObject? else {
+            Log.add("自动前台：LSApplicationWorkspace 不可用")
+            return
+        }
+        let selWS = NSSelectorFromString("defaultWorkspace")
+        guard cls.responds(to: selWS), let ws = cls.perform(selWS)?.takeUnretainedValue() else {
+            Log.add("自动前台：defaultWorkspace 失败")
+            return
+        }
+        let selOpen = NSSelectorFromString("openApplicationWithBundleID:")
+        let obj = ws as AnyObject
+        guard obj.responds(to: selOpen) else {
+            Log.add("自动前台：接口不可用")
+            return
+        }
+        _ = obj.perform(selOpen, with: "com.recorderfloat.app")
+        Log.add("自动前台：已请求把自己拉到前台")
+    }
 
     // MARK: - 剪贴板子进程
 
