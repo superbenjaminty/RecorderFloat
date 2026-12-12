@@ -7,6 +7,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
 extern NSString *const RFCmdNotify;      // 主 App 监听
 extern NSString *const RFStatusNotify;   // HUD 监听
 
@@ -26,5 +30,9 @@ void RFPostStatus(NSString *status);     // 写状态并通知 HUD
 BOOL RFHUDIsRunning(void);
 BOOL RFStartHUD(void);                   // posix_spawn 自己，root persona，带 -hud
 void RFStopHUD(void);
+
+#if defined(__cplusplus)
+}
+#endif
 
 NS_ASSUME_NONNULL_END
