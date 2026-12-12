@@ -141,9 +141,10 @@ final class AppModel: ObservableObject {
     func selfTest() {
         keepAlive?.pause()
         let report = Diagnostics.run()
+        // 先在内存里显示，文件写不进去也不影响你看到结果
+        logText = report
+        status = "自检完成"
         Log.add(report)
-        status = "自检完成，看日志"
-        logText = Log.read()
         keepAlive?.play()
     }
 

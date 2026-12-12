@@ -19,6 +19,11 @@ enum Diagnostics {
         lines.append("cat=\(s.category.rawValue) mode=\(s.mode.rawValue) other=\(s.isOtherAudioPlaying)")
         lines.append("route.in=\(s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ","))")
 
+        lines.append("log=\(Log.activePath)")
+        lines.append("rec=\(RFPath.recordingDir())")
+        lines.append("docs=\(RFPath.documents("")) writable=\(RFPath.probeWrite(RFPath.documents("probe")))")
+        lines.append("cache=\(RFPath.cache("")) writable=\(RFPath.probeWrite(RFPath.cache("probe")))")
+
         lines.append("=== TCC 数据库 ===")
         lines.append(tccRow())
 

@@ -17,10 +17,7 @@ final class RecorderEngine {
     }
 
     private var tmpDir: URL {
-        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("rec", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
+        URL(fileURLWithPath: RFPath.recordingDir(), isDirectory: true)
     }
 
     /// PiP 需要一条播放态会话才能维持悬浮窗，录音又需要输入，

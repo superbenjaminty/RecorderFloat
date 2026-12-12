@@ -29,31 +29,82 @@ enum Cfg {
     }
 }
 
-/// 极简日志，写到 Documents/log.txt，App 里直接看。
+/// 极简日志：带 no-sandbox 时容器路径可能不可靠，所以优先写 /var/mobile/Library/Caches，
+/// 兜底才用 Documents。哪个能写就用哪个，路径显示在界面上。
 enum Log {
-    private static var url: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("log.txt")
+    private static var cachedPath: String?
+
+    static var activePath: String {
+        if let p = cachedPath { return p }
+        for candidate in [RFPath.cache("com.recorderfloat.app.log"), RFPath.documents("log.txt")] {
+            if RFPath.probeWrite(candidate) {
+                cachedPath = candidate
+                return candidate
+            }
+        }
+        return "（没有可写位置）"
     }
 
     static func add(_ message: String) {
         let df = DateFormatter()
         df.dateFormat = "MM-dd HH:mm:ss"
-        let line = "\(df.string(from: Date())) \(message)"
+        let line = "\(df.string(from: Date())) \(message)\n"
         NSLog("[RecorderFloat] %@", message)
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        text += line + "\n"
+        let path = activePath
+        guard path != "（没有可写位置）" else { return }
+        var text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        text += line
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        if lines.count > 300 { text = lines.suffix(300).joined(separator: "\n") + "\n" }
-        try? text.write(to: url, atomically: true, encoding: .utf8)
+        if lines.count > 400 { text = lines.suffix(400).joined(separator: "\n") }
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
     }
 
     static func read() -> String {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? "（暂无日志）"
+        let path = activePath
+        guard path != "（没有可写位置）" else { return "（没有可写位置）" }
+        let t = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        return t.isEmpty ? "（暂无日志）" : t
     }
 
     static func clear() {
-        try? "".write(to: url, atomically: true, encoding: .utf8)
+        try? "".write(toFile: activePath, atomically: true, encoding: .utf8)
+    }
+}
+
+/// 路径工具：no-sandbox 下容器可能不可写，统一走这里
+enum RFPath {
+    static func cache(_ name: String) -> String {
+        "/var/mobile/Library/Caches/\(name)"
+    }
+
+    static func documents(_ name: String) -> String {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return dir.appendingPathComponent(name).path
+    }
+
+    static func probeWrite(_ path: String) -> Bool {
+        let marker = path + ".probe"
+        do {
+            try "x".write(toFile: marker, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(atPath: marker)
+            // 已存在的目标文件也要能追加
+            if FileManager.default.fileExists(atPath: path) {
+                let h = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+                h.closeFile()
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 录音落盘目录：只挑真正可写的
+    static func recordingDir() -> String {
+        for dir in [cache("rec"), documents("rec")] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            if probeWrite(dir + "/probe") { return dir }
+        }
+        return NSTemporaryDirectory()
     }
 }
 
