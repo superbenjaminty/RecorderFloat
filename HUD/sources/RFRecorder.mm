@@ -37,6 +37,7 @@
     if (_rec) return YES;
 
     NSError *e = nil;
+    RFHudLog(@"录音1 准备 setCategory");
     AVAudioSession *s = [AVAudioSession sharedInstance];
     [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
     if (![s setCategory:AVAudioSessionCategoryPlayAndRecord
@@ -48,12 +49,14 @@
         if (errorText) *errorText = [NSString stringWithFormat:@"setCategory %ld", (long)e.code];
         return NO;
     }
+    RFHudLog(@"录音2 setCategory 完成，准备 setActive");
     if (![s setActive:YES error:&e]) {
         RFHudLog([NSString stringWithFormat:@"HUD 录音 setActive 失败 %ld", (long)e.code]);
         if (errorText) *errorText = [NSString stringWithFormat:@"setActive %ld", (long)e.code];
         return NO;
     }
 
+    RFHudLog(@"录音3 setActive 完成，建 engine");
     AVAudioEngine *engine = [AVAudioEngine new];
     AVAudioInputNode *input = engine.inputNode;
     AVAudioFormat *inFmt = [input inputFormatForBus:0];
@@ -95,6 +98,7 @@
     [fh writeData:[self wavHeader:0]];
 
     __weak RFRecorder *weakSelf = self;
+    RFHudLog(@"录音4 装 tap");
     [input installTapOnBus:0 bufferSize:2048 format:inFmt block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
         RFRecorder *sf = weakSelf;
         if (!sf) return;
@@ -102,6 +106,7 @@
     }];
 
     [engine prepare];
+    RFHudLog(@"录音5 准备 engine.start");
     if (![engine startAndReturnError:&e]) {
         [input removeTapOnBus:0];
         [fh closeFile];
@@ -113,6 +118,7 @@
 
     _engine = engine;
     _rec = YES;
+    RFHudLog(@"录音6 engine 已启动，录音进行中");
     _startedAt = [NSDate date];
     RFHudLog([NSString stringWithFormat:@"HUD 录音开始 %@ %.0fHz/%uch",
               path.lastPathComponent, inFmt.sampleRate, inFmt.channelCount]);

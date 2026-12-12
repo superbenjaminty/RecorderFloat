@@ -141,7 +141,9 @@ static const CGFloat kBallSize = 62.0;
         if (!cmd.length) return;
         RFHudLog([NSString stringWithFormat:@"本地接口命令 %@", cmd]);
         if ([cmd isEqualToString:@"start"]) {
+            RFHudLog(@"命令 start：开始调用 onTap");
             [self onTap];
+            RFHudLog(@"命令 start：onTap 已返回");
         } else if ([cmd isEqualToString:@"stop"]) {
             [self onLongPress:nil];
         }

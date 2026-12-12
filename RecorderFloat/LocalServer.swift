@@ -53,7 +53,9 @@ final class LocalServer {
         guard n > 0 else { close(client); return }
         let head = String(decoding: buf[0..<n], as: UTF8.self)
         let path = head.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+        Log.add("接口收到 \(path)")
         let (ctype, body) = DispatchQueue.main.sync { self.handler?(path) ?? ("text/plain", "") }
+        Log.add("接口处理完 \(path)")
         let data = body.data(using: .utf8) ?? Data()
         var resp = "HTTP/1.1 200 OK\r\n"
         resp += "Content-Type: \(ctype); charset=utf-8\r\n"
@@ -70,5 +72,6 @@ final class LocalServer {
             }
         }
         close(client)
+        Log.add("接口响应已发 \(path)")
     }
 }
