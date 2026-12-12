@@ -49,6 +49,14 @@ final class AppModel: ObservableObject {
     @Published var token = Cfg.token
     @Published var language = Cfg.language
     @Published var logText = ""
+    /// 麦克风常开：否则 iOS 16 不让在后台开麦，球的"开始"会失败
+    @Published var alwaysMic = UserDefaults.standard.object(forKey: "alwaysMic") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(alwaysMic, forKey: "alwaysMic")
+            applyMicMode()
+        }
+    }
+
     /// 停口就结束：不用点任何东西
     @Published var autoStopOnSilence = UserDefaults.standard.object(forKey: "vad") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoStopOnSilence, forKey: "vad") }
@@ -79,6 +87,11 @@ final class AppModel: ObservableObject {
         ticker = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.applyMicMode() }
+        }
+        applyMicMode()
     }
 
     // MARK: - 保活 + 悬浮球
@@ -278,6 +291,20 @@ final class AppModel: ObservableObject {
 
     func attachPiPView(_ view: SampleBufferView) {
         pip.attach(view)
+    }
+
+    /// 常开麦克风：前台时先把输入流开起来，之后录音只是写盘，不同后台申请开麦
+    func applyMicMode() {
+        if alwaysMic {
+            if !engine.isPriming {
+                let ok = engine.startPriming()
+                Log.add("常开麦克风 \(ok ? "已就绪" : "打不开")")
+                if ok { keepAlive?.pause() }   // 有麦克风顶着，就不需要静音音轨了
+            }
+        } else {
+            engine.stopPriming()
+            if keepAlive?.isPlaying != true { startKeepAlive() }
+        }
     }
 
     func ensureKeepAlive() {

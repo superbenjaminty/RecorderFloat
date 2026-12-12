@@ -3,7 +3,13 @@ import AVFoundation
 
 /// 录音改用 AVAudioEngine 采集（自检里唯一能拿到数据的路径），
 /// 手动写成 16k / 单声道 / 16bit 的 wav，落在可写目录里。
-/// 原来用 AVAudioRecorder，在容器不可写的环境下 record() 直接返回 false。
+///
+/// 两种工作模式：
+///  1) 预热模式（priming）：App 在前台时就把输入流打开并一直跑着，缓冲直接丢掉。
+///     这样"开始录音"只是开始写盘，不需要在后台启动麦克风——iOS 16 会拒绝后台开麦
+///     （setCategory 报 -!int 560557684，engine.start 报 561145187 -!rec）。
+///     代价是状态栏麦克风指示常亮。
+///  2) 即开即录：没有预热时，落盘前先启动引擎（只在 App 前台可用）。
 final class RecorderEngine {
 
     private let engine = AVAudioEngine()
@@ -12,11 +18,15 @@ final class RecorderEngine {
     private var dataBytes = 0
     private var lastLevel: Float = 0
     private var loggedFirst = false
+    private var tapInstalled = false
+    private var writing = false
 
     private(set) var startedAt: Date?
     private(set) var fileURL: URL?
 
-    var isRecording: Bool { engine.isRunning && handle != nil }
+    var isRecording: Bool { writing && handle != nil }
+    /// 麦克风常开中（预热）
+    var isPriming: Bool { engine.isRunning && tapInstalled }
 
     var elapsed: TimeInterval {
         guard let s = startedAt else { return 0 }
@@ -37,12 +47,10 @@ final class RecorderEngine {
     private func configureSession() throws {
         let s = AVAudioSession.sharedInstance()
         if s.category == .playAndRecord {
-            // isActive 不是公开属性，自己记：录音前无脑再置一次 active，代价很小
             try s.setActive(true, options: [])
             Log.add("session 复用 playAndRecord（保持 active）")
             return
         }
-        // 只在还没切过去的时候切，且先释放旧会话
         try? s.setActive(false, options: .notifyOthersOnDeactivation)
         do {
             try s.setCategory(.playAndRecord, mode: .default,
@@ -72,9 +80,72 @@ final class RecorderEngine {
         }
     }
 
+    // MARK: - 预热（麦克常开，缓冲丢弃）
+
+    @discardableResult
+    func startPriming() -> Bool {
+        if isPriming { return true }
+        do {
+            try configureSession()
+        } catch {
+            let e = error as NSError
+            Log.add("预热失败：会话 \(e.code)")
+            return false
+        }
+
+        let input = engine.inputNode
+        let inFormat = input.inputFormat(forBus: 0)
+        guard inFormat.sampleRate > 0 else {
+            Log.add("预热失败：没有输入格式")
+            return false
+        }
+        guard let conv = AVAudioConverter(from: inFormat, to: Self.targetFormat) else {
+            Log.add("预热失败：转换器建不起来")
+            return false
+        }
+        converter = conv
+
+        if !tapInstalled {
+            input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
+                self?.consume(buffer)
+            }
+            tapInstalled = true
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            let e = error as NSError
+            Log.add("engine.start FAIL \(e.domain)#\(e.code)（预热）")
+            input.removeTap(onBus: 0)
+            tapInstalled = false
+            return false
+        }
+        Log.add("麦克风预热开始 \(Int(inFormat.sampleRate))Hz/\(inFormat.channelCount)ch（缓冲丢弃，麦克常开）")
+        return true
+    }
+
+    /// 关掉预热，把麦克风还给系统
+    func stopPriming() {
+        guard isPriming else { return }
+        if writing { _ = finishWriting() }
+        engine.inputNode.removeTap(onBus: 0)
+        tapInstalled = false
+        engine.stop()
+        converter = nil
+        Log.add("麦克风预热结束")
+    }
+
+    // MARK: - 录音
+
+    /// 预热中就直接开始写盘；没预热就现开引擎
     func start() throws {
         if isRecording { return }
-        try configureSession()
+        if !isPriming {
+            guard startPriming() else {
+                throw SpeechError(message: "麦克风打不开（后台启动输入被系统拒绝）")
+            }
+        }
 
         let dir = URL(fileURLWithPath: RFPath.recordingDir(), isDirectory: true)
         let url = dir.appendingPathComponent("rec-\(UUID().uuidString).wav")
@@ -86,39 +157,14 @@ final class RecorderEngine {
         fileURL = url
         dataBytes = 0
         try fh.write(contentsOf: Self.wavHeader(dataBytes: 0))
-
-        let input = engine.inputNode
-        let inFormat = input.inputFormat(forBus: 0)
-        guard inFormat.sampleRate > 0 else {
-            throw SpeechError(message: "没有可用的录音输入格式")
-        }
-        guard let conv = AVAudioConverter(from: inFormat, to: Self.targetFormat) else {
-            throw SpeechError(message: "音频格式转换初始化失败")
-        }
-        converter = conv
-        Log.add("采集格式 \(Int(inFormat.sampleRate))Hz/\(inFormat.channelCount)ch → 16k mono")
-
-        input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
-            self?.consume(buffer)
-        }
-
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)
-            fh.closeFile()
-            handle = nil
-            let e = error as NSError
-            Log.add("engine.start FAIL \(e.domain)#\(e.code)")
-            throw SpeechError(message: "音频引擎启动失败 \(e.code)")
-        }
-
+        writing = true
         startedAt = Date()
         Log.add("RECORD 开始 \(url.lastPathComponent)")
     }
 
     private func consume(_ buffer: AVAudioPCMBuffer) {
+        guard writing else { return }   // 预热阶段直接丢掉，省电
+
         // 电平
         if let ch = buffer.floatChannelData?[0] {
             let n = Int(buffer.frameLength)
@@ -161,22 +207,18 @@ final class RecorderEngine {
         dataBytes += bytes
     }
 
+    /// 结束写盘，但预热继续（麦克风不关）
     @discardableResult
-    func stop() -> URL? {
-        if engine.isRunning {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
+    func finishWriting() -> URL? {
         guard let fh = handle else { return nil }
+        writing = false
 
-        // 回填 wav 头里的两个尺寸
         if fileURL != nil {
             try? fh.seek(toOffset: 0)
             try? fh.write(contentsOf: Self.wavHeader(dataBytes: dataBytes))
         }
         try? fh.close()
         handle = nil
-        converter = nil
         lastLevel = 0
         startedAt = nil
 
@@ -184,6 +226,12 @@ final class RecorderEngine {
         fileURL = nil
         Log.add("RECORD 结束 \(url?.lastPathComponent ?? "-") \(dataBytes) bytes")
         return url
+    }
+
+    /// 兼容旧调用：结束写盘（预热开着就保持麦克风）
+    @discardableResult
+    func stop() -> URL? {
+        finishWriting()
     }
 
     func cancel() {

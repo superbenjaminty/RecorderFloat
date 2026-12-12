@@ -62,6 +62,12 @@ struct ContentView: View {
                 }
 
                 Section {
+                    Toggle("麦克风常开（后台能直接录）", isOn: $model.alwaysMic)
+                } footer: {
+                    Text("打开后 App 在前台时就把输入流开起来并一直保持，所以状态栏的麦克风指示会常亮；这是 iOS 16 允许后台录音的唯一办法。关掉之后只有在 App 里点录音才能用，浮球在别处会提示“麦克风打不开”。")
+                }
+
+                Section {
                     Button("运行自检（录音权限/会话全测一遍）") {
                         model.selfTest()
                     }
