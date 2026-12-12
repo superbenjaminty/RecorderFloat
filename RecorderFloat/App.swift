@@ -98,9 +98,10 @@ final class AppModel: ObservableObject {
         }
         let session = AVAudioSession.sharedInstance()
         do {
-            // 会话可能因为别的 App 占着而激活失败；失败也照样播，播得动就有后台时间
+            // 一律用 playAndRecord：录音时就不用再切类别（后台切类别会被系统拒绝）
             do {
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.mixWithOthers, .defaultToSpeaker])
                 try session.setActive(true)
             } catch {
                 let e = error as NSError
@@ -326,11 +327,36 @@ final class AppModel: ObservableObject {
             RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
             Log.add("录音已开始，PiP active=\(pip.isActive)")
         } catch {
-            let e = error as NSError
+            // 会话被系统踢了（-!int / -!act）：硬复位后重试一次
+            let first = error as NSError
+            Log.add("start FAIL \(first.code)，尝试硬复位")
+            engine.hardResetSession()
+            do {
+                try engine.start()
+                isRecording = true
+                busy = false
+                elapsed = 0
+                speechStarted = false
+                voicedTime = 0
+                maxLevel = 0
+                lastVoiceAt = Date()
+                lastRendered = -1
+                watchVolumeKey()
+                status = "录音中 · 说完自动结束（按音量键也能停）"
+                result = ""
+                RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
+                Log.add("录音已开始（硬复位后），PiP active=\(pip.isActive)")
+                logText = Log.read()
+                return
+            } catch {
+                // 还是不行，走失败分支
+            }
+            let e = first
             status = "启动失败：\(e.localizedDescription) [\(e.domain)#\(e.code)]"
             RFPostStatus("err 录音启动失败")
             Log.add("start FAIL \(e.domain)#\(e.code) \(e.localizedDescription)")
-            Log.add("会话：\(AVAudioSession.sharedInstance().category.rawValue) other=\(AVAudioSession.sharedInstance().isOtherAudioPlaying) perm=\(AVAudioSession.sharedInstance().recordPermission.rawValue)")
+            let ss = AVAudioSession.sharedInstance()
+            Log.add("会话：\(ss.category.rawValue) active=\(ss.isActive) other=\(ss.isOtherAudioPlaying) perm=\(ss.recordPermission == .granted ? "granted" : "其他")")
             if keepAlive?.isPlaying == false { keepAlive?.play() }
         }
         logText = Log.read()

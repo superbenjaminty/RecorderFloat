@@ -31,9 +31,22 @@ final class RecorderEngine {
                       channels: 1, interleaved: true)!
     }
 
-    /// 录音与保活音轨共存需要 playAndRecord；模式坚持 default，不碰 voiceChat / VPIO。
+    /// 会话策略：整个 App 生命周期都用 playAndRecord 并保持 active。
+    /// 原因：在后台（球被点的时候）把 playback 切成 playAndRecord 会被系统拒绝（-!int / 560557684），
+    /// 所以类别提前定好、只在需要时启停引擎，绝不在后台改类别。
     private func configureSession() throws {
         let s = AVAudioSession.sharedInstance()
+        if s.category == .playAndRecord {
+            if !s.isActive {
+                try s.setActive(true)
+                Log.add("session 复用 playAndRecord，重新激活")
+            } else {
+                Log.add("session 复用 playAndRecord（已激活）")
+            }
+            return
+        }
+        // 只在还没切过去的时候切，且先释放旧会话
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
         do {
             try s.setCategory(.playAndRecord, mode: .default,
                               options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
@@ -44,6 +57,21 @@ final class RecorderEngine {
             Log.add("session FAIL \(e.domain)#\(e.code)，退回 record")
             try s.setCategory(.record, mode: .default, options: [])
             try s.setActive(true, options: [])
+        }
+    }
+
+    /// 硬复位：会话被系统踢了（-!int / -!act）时用一次
+    func hardResetSession() {
+        let s = AVAudioSession.sharedInstance()
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
+        do {
+            try s.setCategory(.playAndRecord, mode: .default,
+                              options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
+            try s.setActive(true, options: [])
+            Log.add("session 硬复位 ok")
+        } catch {
+            let e = error as NSError
+            Log.add("session 硬复位失败 \(e.code)")
         }
     }
 
