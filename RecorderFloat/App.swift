@@ -89,9 +89,45 @@ final class AppModel: ObservableObject {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.applyMicMode() }
+            Task { @MainActor in
+                self?.applyMicMode()
+                let pb = UIPasteboard.general
+                Log.add("回到前台 changeCount=\(pb.changeCount) items=\(pb.numberOfItems)")
+                self?.bgProbeTimer?.invalidate(); self?.bgProbeTimer = nil
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.startBGProbe() }
         }
         applyMicMode()
+    }
+
+    // MARK: - 后台剪贴板探针（诊断用）
+
+    private var bgProbeTimer: Timer?
+    private var bgProbeCount = 0
+
+    /// 退到后台后每 10 秒写一次剪贴板，用来确认后台到底能不能写
+    private func startBGProbe() {
+        let pb = UIPasteboard.general
+        Log.add("进入后台 changeCount=\(pb.changeCount) items=\(pb.numberOfItems) state=\(UIApplication.shared.applicationState.rawValue)")
+        bgProbeTimer?.invalidate()
+        bgProbeCount = 0
+        bgProbeTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.bgProbeWrite() }
+        }
+    }
+
+    private func bgProbeWrite() {
+        bgProbeCount += 1
+        let pb = UIPasteboard.general
+        let before = pb.changeCount
+        let marker = "RF-BG-\(bgProbeCount)-\(Int(Date().timeIntervalSince1970))"
+        pb.string = marker
+        let after = pb.changeCount
+        let ok = after != before && after != 0
+        Log.add("后台探针#\(bgProbeCount) changeCount \(before)->\(after) items=\(pb.numberOfItems) \(ok ? "写入成功" : "写入没落地")")
     }
 
     // MARK: - 保活 + 悬浮球
@@ -436,7 +472,7 @@ final class AppModel: ObservableObject {
                 let before = pb.changeCount
                 pb.string = trimmed
                 let readBack = pb.string?.count ?? -1
-                Log.add("本进程剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack)（原文字 \(trimmed.count) 字）")
+                Log.add("本进程剪贴板 changeCount \(before)->\(pb.changeCount) items=\(pb.numberOfItems) 回读长度=\(readBack) state=\(UIApplication.shared.applicationState.rawValue) main=\(Thread.isMainThread)（原文字 \(trimmed.count) 字）")
                 // 后台进程写不进系统剪贴板，交给 root 的 HUD 再写一次
                 RFPostClipText(trimmed)
                 Log.add("已把文字交给 HUD 写剪贴板")
