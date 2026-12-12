@@ -38,6 +38,12 @@ enum Diagnostics {
         lines.append("=== AVAudioEngine 采集 ===")
         lines.append(engineProbe())
 
+        // v6.3：诊断会抢占音频会话，跑完必须还给 playback，否则蓝牙 A2DP 回不来
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
+        try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? s.setActive(true)
+        lines.append("route.out=\(s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")
+
         return lines.joined(separator: "\n")
     }
 

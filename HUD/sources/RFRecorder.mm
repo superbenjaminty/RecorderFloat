@@ -189,6 +189,10 @@
     _startedAt = nil;
     RFHudLog([NSString stringWithFormat:@"HUD 录音结束 %@ %lu bytes",
               path.lastPathComponent, (unsigned long)_bytes]);
+    // v6.3：录完立刻交还音频会话，让 App 的 playback 会话把声音送回蓝牙耳机
+    [[AVAudioSession sharedInstance] setActive:NO
+                                  withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                        error:nil];
     return path;
 }
 

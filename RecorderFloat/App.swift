@@ -223,10 +223,12 @@ final class AppModel: ObservableObject {
         }
         let session = AVAudioSession.sharedInstance()
         do {
-            // 一律用 playAndRecord：录音时就不用再切类别（后台切类别会被系统拒绝）
+            // v6.3：保活只能用 playback。
+            // playAndRecord（哪怕带 defaultToSpeaker）会让系统把输出钉在机身喇叭上，
+            // A2DP 蓝牙通道直接断掉 —— 这就是"打开 App 声音就不在蓝牙耳机上"的原因。
+            // 录音已经搬到 root HUD 自己的进程里，App 这边不需要 playAndRecord 了。
             do {
-                try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.mixWithOthers, .defaultToSpeaker])
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                 try session.setActive(true)
             } catch {
                 let e = error as NSError
