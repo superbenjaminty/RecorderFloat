@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: 悬浮录音
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "5.4"
-        CFBundleVersion: "30"
+        CFBundleShortVersionString: "5.5"
+        CFBundleVersion: "31"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:

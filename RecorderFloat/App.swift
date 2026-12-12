@@ -144,6 +144,7 @@ final class AppModel: ObservableObject {
 
     init() {
         Log.add("App 启动 pid=\(getpid()) uid=\(getuid())")
+        AppModel.killStaleInstances()
         Notifier.request()
         LocalServer.shared.handler = { [weak self] path in
             guard let self = self else { return ("text/plain", "") }
@@ -571,6 +572,43 @@ final class AppModel: ObservableObject {
         logText = Log.read()
     }
 
+
+    // MARK: - 清理残留实例
+
+    /// 老版本死锁后进程会一直占着 8765，新进程永远绑不上。
+    /// 残留的 App 进程与当前 App 同 uid，SIGKILL 直接有效；
+    /// HUD 是 root，这次 kill 会返回 EPERM，球不受影响。
+    @_silgen_name("proc_listallpids")
+    private static func c_proc_listallpids(_ buffer: UnsafeMutableRawPointer?, _ size: Int32) -> Int32
+    @_silgen_name("proc_pidpath")
+    private static func c_proc_pidpath(_ pid: Int32, _ buffer: UnsafeMutableRawPointer?, _ size: UInt32) -> Int32
+
+    static func killStaleInstances() {
+        guard let selfPath = Bundle.main.executablePath else { return }
+        let selfPid = getpid()
+        let guess = c_proc_listallpids(nil, 0)
+        guard guess > 0 else { return }
+        let capacity = Int(guess) + 64
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let n = pids.withUnsafeMutableBytes { raw in
+            c_proc_listallpids(raw.baseAddress, Int32(capacity * MemoryLayout<pid_t>.size))
+        }
+        guard n > 0 else { return }
+        var killed: [String] = []
+        var buf = [CChar](repeating: 0, count: 4096)
+        for i in 0..<Int(n) {
+            let p = pids[i]
+            if p <= 0 || p == selfPid { continue }
+            buf[0] = 0
+            let r = buf.withUnsafeMutableBytes { c_proc_pidpath(p, $0.baseAddress, UInt32(4096)) }
+            if r <= 0 { continue }
+            if String(cString: buf) != selfPath { continue }
+            if kill(p, SIGKILL) == 0 { killed.append(String(p)) }
+        }
+        if !killed.isEmpty {
+            Log.add("清理残留 App 进程 pid=\(killed.joined(separator: " "))")
+        }
+    }
 
     // MARK: - 快捷指令用的本地接口
 
