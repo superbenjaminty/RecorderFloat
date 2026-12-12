@@ -69,6 +69,7 @@ static const CGFloat kBallSize = 62.0;
 
 @interface RFBallViewController ()
 - (void)refreshFromStatus:(BOOL)force;
+- (void)setBallVisible:(BOOL)visible;
 - (void)applyState:(NSString *)state;
 - (void)flashHint:(NSString *)text keep:(NSTimeInterval)sec;
 - (void)tick;
@@ -84,6 +85,7 @@ static const CGFloat kBallSize = 62.0;
     NSTimeInterval _stateSince;
     BOOL _unconfirmed;     // 刚发过 start，还没等到 App 回报 rec
     BOOL _hudRecording;    // 由 HUD 这个 root 进程自己在录
+    BOOL _ballVisible;
 }
 
 - (void)viewDidLoad
@@ -101,7 +103,9 @@ static const CGFloat kBallSize = 62.0;
                                                          screen.size.height * 0.45,
                                                          kBallSize, kBallSize)];
     [_root addSubview:_ball];
-    _root.hitTarget = _ball;
+    _root.hitTarget = nil;
+    _ball.hidden = YES;
+    _ballVisible = NO;
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
     [_ball addGestureRecognizer:tap];
@@ -151,6 +155,10 @@ static const CGFloat kBallSize = 62.0;
             RFHudLog(@"命令 start：onTap 已返回");
         } else if ([cmd isEqualToString:@"stop"]) {
             [self onLongPress:nil];
+        } else if ([cmd isEqualToString:@"show"]) {
+            [self setBallVisible:YES];
+        } else if ([cmd isEqualToString:@"hide"]) {
+            [self applyState:@"idle"];
         }
     });
 
@@ -237,6 +245,22 @@ static const CGFloat kBallSize = 62.0;
     _ball.icon.tintColor = [UIColor whiteColor];
     _ball.caption.text = caption;
     _stateSince = [[NSDate date] timeIntervalSince1970];
+
+    // 只在有事发生时露脸：录音/上传/失败可见，待机自动收起
+    if ([state isEqualToString:@"idle"]) {
+        [self setBallVisible:NO];
+    } else {
+        [self setBallVisible:YES];
+    }
+}
+
+- (void)setBallVisible:(BOOL)visible
+{
+    if (_ballVisible == visible && _ball.hidden == !visible) return;
+    _ballVisible = visible;
+    _ball.hidden = !visible;
+    _root.hitTarget = visible ? _ball : nil;
+    RFHudLog(visible ? @"球已显示" : @"球已收起");
 }
 
 
