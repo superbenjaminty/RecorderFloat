@@ -12,7 +12,7 @@ import AVFoundation
 ///  2) 即开即录：没有预热时，落盘前先启动引擎（只在 App 前台可用）。
 final class RecorderEngine {
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private var handle: FileHandle?
     private var dataBytes = 0
@@ -136,14 +136,72 @@ final class RecorderEngine {
         Log.add("麦克风预热结束")
     }
 
+    /// 从后台开麦失败的真正原因还没定论：可能被系统禁，也可能被 mixWithOthers 卡住。
+    /// 这里把四种配置挨个试一遍，哪个能起来就记进日志并沿用它。
+    @discardableResult
+    func startWithMatrix() -> Bool {
+        typealias Combo = (AVAudioSession.Category, AVAudioSession.CategoryOptions, String)
+        let combos: [Combo] = [
+            (.playAndRecord, [.defaultToSpeaker], "playAndRecord+speaker"),
+            (.playAndRecord, [], "playAndRecord"),
+            (.record, [], "record"),
+            (.playAndRecord, [.mixWithOthers, .defaultToSpeaker], "playAndRecord+mix"),
+            (.playAndRecord, [.mixWithOthers, .defaultToSpeaker, .allowBluetooth], "playAndRecord+mix+bt"),
+        ]
+        let s = AVAudioSession.sharedInstance()
+        for (cat, opt, name) in combos {
+            engine = AVAudioEngine()
+            tapInstalled = false
+            converter = nil
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
+            do {
+                try s.setCategory(cat, mode: .default, options: opt)
+                try s.setActive(true, options: [])
+            } catch {
+                let e = error as NSError
+                Log.add("配置 \(name)：设会话失败 \(e.code)")
+                continue
+            }
+            let input = engine.inputNode
+            let fmt = input.inputFormat(forBus: 0)
+            guard fmt.sampleRate > 0 else {
+                Log.add("配置 \(name)：没有输入格式")
+                continue
+            }
+            guard let conv = AVAudioConverter(from: fmt, to: Self.targetFormat) else {
+                Log.add("配置 \(name)：转换器建不起来")
+                continue
+            }
+            converter = conv
+            input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
+                self?.consume(buffer)
+            }
+            tapInstalled = true
+            engine.prepare()
+            do {
+                try engine.start()
+                Log.add("可用配置：\(name)（\(Int(fmt.sampleRate))Hz/\(fmt.channelCount)ch）")
+                return true
+            } catch {
+                let e = error as NSError
+                Log.add("配置 \(name)：start 失败 \(e.code)")
+                input.removeTap(onBus: 0)
+                tapInstalled = false
+                engine.stop()
+            }
+        }
+        Log.add("四种会话配置全部起不来麦克风")
+        return false
+    }
+
     // MARK: - 录音
 
     /// 预热中就直接开始写盘；没预热就现开引擎
     func start() throws {
         if isRecording { return }
         if !isPriming {
-            guard startPriming() else {
-                throw SpeechError(message: "麦克风打不开（后台启动输入被系统拒绝）")
+            guard startWithMatrix() else {
+                throw SpeechError(message: "所有会话配置都起不来麦克风")
             }
         }
 

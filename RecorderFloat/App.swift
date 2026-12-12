@@ -50,7 +50,7 @@ final class AppModel: ObservableObject {
     @Published var language = Cfg.language
     @Published var logText = ""
     /// 麦克风常开：否则 iOS 16 不让在后台开麦，球的"开始"会失败
-    @Published var alwaysMic = UserDefaults.standard.object(forKey: "alwaysMic") as? Bool ?? true {
+    @Published var alwaysMic = UserDefaults.standard.object(forKey: "alwaysMic") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(alwaysMic, forKey: "alwaysMic")
             applyMicMode()
@@ -354,31 +354,7 @@ final class AppModel: ObservableObject {
             RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
             Log.add("录音已开始，PiP active=\(pip.isActive)")
         } catch {
-            // 会话被系统踢了（-!int / -!act）：硬复位后重试一次
-            let first = error as NSError
-            Log.add("start FAIL \(first.code)，尝试硬复位")
-            engine.hardResetSession()
-            do {
-                try engine.start()
-                isRecording = true
-                busy = false
-                elapsed = 0
-                speechStarted = false
-                voicedTime = 0
-                maxLevel = 0
-                lastVoiceAt = Date()
-                lastRendered = -1
-                watchVolumeKey()
-                status = "录音中 · 说完自动结束（按音量键也能停）"
-                result = ""
-                RFPostStatus("rec \(Int(Date().timeIntervalSince1970))")
-                Log.add("录音已开始（硬复位后），PiP active=\(pip.isActive)")
-                logText = Log.read()
-                return
-            } catch {
-                // 还是不行，走失败分支
-            }
-            let e = first
+            let e = error as NSError
             status = "启动失败：\(e.localizedDescription) [\(e.domain)#\(e.code)]"
             RFPostStatus("err 录音启动失败")
             Log.add("start FAIL \(e.domain)#\(e.code) \(e.localizedDescription)")
