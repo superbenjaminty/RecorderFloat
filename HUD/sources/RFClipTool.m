@@ -16,6 +16,7 @@ static void rfPrint(NSString *msg)
 int main(int argc, char *argv[])
 {
     @autoreleasepool {
+        rfPrint(@"进程已启动（exec 过关）");
         if (argc < 2) {
             rfPrint(@"没有收到文字");
             return 2;

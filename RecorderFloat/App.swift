@@ -505,9 +505,19 @@ final class AppModel: ObservableObject {
     /// 所以 spawn 一个只带 application-identifier 的普通身份子进程去写。
     @discardableResult
     func writeClipboardViaHelper(_ text: String) -> Bool {
-        let helper = Bundle.main.bundlePath + "/rfclip"
+        // 三种签名变体轮流试，看哪一种能被系统允许 exec、并且写进剪贴板
+        var any = false
+        for name in ["rfclip_n", "rfclip_p", "rfclip_b"] {
+            if spawnClipHelper(name, text) { any = true }
+        }
+        return any
+    }
+
+    @discardableResult
+    private func spawnClipHelper(_ name: String, _ text: String) -> Bool {
+        let helper = Bundle.main.bundlePath + "/" + name
         guard FileManager.default.isExecutableFile(atPath: helper) else {
-            Log.add("rfclip 不存在，跳过：\(helper)")
+            Log.add("\(name) 不存在")
             return false
         }
         let logFD = open(RFPath.cache("com.recorderfloat.app.log"), O_WRONLY | O_CREAT | O_APPEND, 0o644)
@@ -526,7 +536,7 @@ final class AppModel: ObservableObject {
         if logFD >= 0 { close(logFD) }
         for a in args where a != nil { free(a) }
         guard rc == 0 else {
-            Log.add("rfclip 起不来 rc=\(rc)")
+            Log.add("\(name) 起不来 rc=\(rc)")
             return false
         }
         var st: Int32 = 0
@@ -536,7 +546,9 @@ final class AppModel: ObservableObject {
             usleep(100_000)
             waited += 1
         }
-        Log.add("rfclip 结束 status=\(st) pid=\(pid)")
+        let sig = (st & 0x7f)
+        let code = (st >> 8) & 0xff
+        Log.add("\(name) 结束 status=\(st) 信号=\(sig) 退出码=\(code) pid=\(pid)")
         return true
     }
 
