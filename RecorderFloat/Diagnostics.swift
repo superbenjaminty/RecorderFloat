@@ -63,7 +63,7 @@ enum Diagnostics {
             return "\(name): 会话失败 \(e.domain)#\(e.code)"
         }
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("probe.wav")
+        let url = URL(fileURLWithPath: RFPath.recordingDir()).appendingPathComponent("probe.wav")
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatLinearPCM),
             AVSampleRateKey: 16000.0,
