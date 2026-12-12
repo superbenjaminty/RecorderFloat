@@ -10,6 +10,7 @@
 #import <arpa/inet.h>
 #import <unistd.h>
 #import "RFInjector.h"
+#import "RFClipTest.h"
 
 @implementation RFLocalAPI {
     int _listenFD;
@@ -159,9 +160,28 @@
     if ([path isEqualToString:@"/ping"]) {
         return @"recorderfloat";
     }
+    if ([path isEqualToString:@"/cliptest"]) {
+        NSString *text = [NSString stringWithFormat:@"cliptest-%ld", (long)[[NSDate date] timeIntervalSince1970]];
+        if ([NSThread isMainThread]) {
+            RFClipProbeWrite(text);
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), ^{ RFClipProbeWrite(text); });
+        }
+        return @"logged";
+    }
     if ([path isEqualToString:@"/inject"]) {
         // 快捷指令把文字拷进剪贴板后调这个：HUD 直接按一次 ⌘V 帮它粘进输入框
         NSString *expect = [self currentReply];
+
+        // v6.7 实验：先自己试着直写剪贴板。成功的话就不依赖快捷指令那一步；
+        // 失败也没关系，快捷指令已经写好了同样的文字，⌘V 照样能用。
+        if (expect.length) {
+            if ([NSThread isMainThread]) {
+                RFClipProbeWrite(expect);
+            } else {
+                dispatch_sync(dispatch_get_main_queue(), ^{ RFClipProbeWrite(expect); });
+            }
+        }
         NSString *clip = nil;
         @try { clip = UIPasteboard.generalPasteboard.string; } @catch (NSException *ex) { clip = nil; }
 
