@@ -148,7 +148,7 @@ BOOL RFInjectSelectedText(NSString *text)
         return NO;
     }
 
-    int32_t wrc = gAXSetAttr(focused, CFSTR("AXSelectedText"), (CFTypeRef)text);
+    int32_t wrc = gAXSetAttr(focused, CFSTR("AXSelectedText"), (__bridge CFTypeRef)text);
     RFHudLog([NSString stringWithFormat:@"AX：写入 AXSelectedText 返回 %d", wrc]);
     CFRelease(focused);
     CFRelease(sys);
