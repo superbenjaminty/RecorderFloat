@@ -22,7 +22,7 @@
 #import "UIApplication+Private.h"
 #import "RFIPC.h"
 
-extern void RFStartAppMain(void);
+extern "C" void RFStartAppMain(void);
 
 static NSString *mDeviceModel(void) {
     struct utsname systemInfo;
