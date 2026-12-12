@@ -9,8 +9,13 @@ static const uint32_t kRFUsageV = 0x19;
 static const uint32_t kRFUsageLeftGUI = 0xE3;
 
 typedef CFTypeRef (*RFHIDCreateKeyboardFn)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, bool, uint32_t);
+typedef void *(*RFHIDCreateClientFn)(CFAllocatorRef);
+typedef void (*RFHIDDispatchFn)(void *, CFTypeRef);
 
 static RFHIDCreateKeyboardFn gCreateKeyboard = NULL;
+static RFHIDCreateClientFn gCreateClient = NULL;
+static RFHIDDispatchFn gDispatch = NULL;
+static void *gClient = NULL;
 static BOOL gReady = NO;
 
 static void RFInjectorLoad(void)
@@ -25,12 +30,20 @@ static void RFInjectorLoad(void)
         return;
     }
     *(void **)(&gCreateKeyboard) = dlsym(io, "IOHIDEventCreateKeyboardEvent");
+    *(void **)(&gCreateClient) = dlsym(io, "IOHIDEventSystemClientCreate");
+    *(void **)(&gDispatch) = dlsym(io, "IOHIDEventSystemClientDispatchEvent");
     if (!gCreateKeyboard) {
         RFHudLog(@"注入：找不到 IOHIDEventCreateKeyboardEvent");
         return;
     }
+    // 关键：事件必须投进系统 HID 流（由 SpringBoard 分发给前台 App），
+    // 上一版用 _enqueueHIDEvent: 只投进了 HUD 自己这个进程，所以前台完全没反应。
+    if (gCreateClient && gDispatch) {
+        gClient = gCreateClient(kCFAllocatorDefault);
+    }
     BOOL canEnqueue = [UIApplication.sharedApplication respondsToSelector:NSSelectorFromString(@"_enqueueHIDEvent:")];
-    RFHudLog([NSString stringWithFormat:@"注入就绪 create=1 enqueue=%d", canEnqueue]);
+    RFHudLog([NSString stringWithFormat:@"注入就绪 create=1 system=%d client=%p enqueue=%d",
+              (gClient != NULL), gClient, canEnqueue]);
 }
 
 static void RFPostKey(uint32_t usage, bool down)
@@ -38,13 +51,19 @@ static void RFPostKey(uint32_t usage, bool down)
     if (!gCreateKeyboard) return;
     CFTypeRef event = gCreateKeyboard(kCFAllocatorDefault, 0, kRFUsagePageKeyboard, usage, down, 0);
     if (!event) return;
-    id app = UIApplication.sharedApplication;
-    SEL sel = NSSelectorFromString(@"_enqueueHIDEvent:");
-    if ([app respondsToSelector:sel]) {
+
+    if (gClient && gDispatch) {
+        // 系统 HID 流：SpringBoard 收下后按"硬件键盘"分发给当前前台 App
+        gDispatch(gClient, event);
+    } else {
+        id app = UIApplication.sharedApplication;
+        SEL sel = NSSelectorFromString(@"_enqueueHIDEvent:");
+        if ([app respondsToSelector:sel]) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [app performSelector:sel withObject:(__bridge id)event];
+            [app performSelector:sel withObject:(__bridge id)event];
 #pragma clang diagnostic pop
+        }
     }
     CFRelease(event);
 }
