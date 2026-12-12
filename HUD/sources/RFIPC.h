@@ -19,7 +19,7 @@ void RFSendCommand(NSString *cmd);       // start / stop / toggle
 NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy
 
 // 主 App 侧
-NSString *RFReadPendingCommand(void);    // 读一次并清掉
+NSString * _Nullable RFReadPendingCommand(void);    // 读一次并清掉
 void RFPostStatus(NSString *status);     // 写状态并通知 HUD
 
 // HUD 进程管理（主 App 调用）
