@@ -6,6 +6,8 @@
 #import "RFBallViewController.h"
 #import "RFIPC.h"
 #import "RFRecorder.h"
+#import "RFLocalAPI.h"
+#import "RFUploader.h"
 #import <notify.h>
 #import <dlfcn.h>
 #import <sys/stat.h>
@@ -70,6 +72,8 @@ static const CGFloat kBallSize = 62.0;
 @interface RFBallViewController ()
 - (void)refreshFromStatus:(BOOL)force;
 - (void)setBallVisible:(BOOL)visible;
+- (void)uploadRecording:(NSString *)path;
+- (void)flashReady;
 - (void)applyState:(NSString *)state;
 - (void)flashHint:(NSString *)text keep:(NSTimeInterval)sec;
 - (void)tick;
@@ -178,6 +182,15 @@ static const CGFloat kBallSize = 62.0;
         }
     });
 
+    // root 进程自己监听接口：App 被系统回收也不影响这条链路
+    RFLocalAPI *api = [RFLocalAPI shared];
+    api.onStartRequest = ^{ [weakSelf onTap]; };
+    api.onStopRequest = ^{ [weakSelf onLongPress:nil]; };
+    api.onTextDelivered = ^{ [weakSelf flashReady]; };
+    [api setPhase:@"idle" reply:@""];
+    BOOL apiOK = [api startOnPort:8765];
+    RFHudLog(apiOK ? @"HUD 本地接口就绪 http://127.0.0.1:8765" : @"HUD 本地接口监听失败 8765");
+
     // notify 跨用户可能丢，所以再自带一个轮询兜底：状态文件变了就一定跟得上
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.3 repeats:YES block:^(NSTimer *timer) {
         [weakSelf tick];
@@ -226,6 +239,14 @@ static const CGFloat kBallSize = 62.0;
         color = [UIColor colorWithRed:0.95 green:0.62 blue:0.13 alpha:0.96];
         glyph = @"arrow.up.circle.fill";
         caption = @"上传中";
+    } else if ([state isEqualToString:@"done"]) {
+        color = [UIColor colorWithRed:0.16 green:0.55 blue:0.90 alpha:0.96];
+        glyph = @"checkmark.circle.fill";
+        caption = @"完成";
+    } else if ([state isEqualToString:@"ready"]) {
+        color = [UIColor colorWithRed:0.13 green:0.70 blue:0.36 alpha:0.98];
+        glyph = @"doc.on.clipboard.fill";
+        caption = @"可粘贴";
     } else if ([state isEqualToString:@"err"]) {
         color = [UIColor colorWithRed:0.78 green:0.20 blue:0.16 alpha:0.96];
         glyph = @"exclamationmark.triangle.fill";
@@ -307,6 +328,11 @@ static const CGFloat kBallSize = 62.0;
 
 - (void)onTap
 {
+    // 上一次 stop 没送到时状态会卡在 rec，实际没在录就先复位
+    if ([_state isEqualToString:@"rec"] && !_hudRecording && ![[RFRecorder shared] isRecording]) {
+        RFHudLog(@"状态卡在 rec 但实际没在录，复位 idle");
+        [self applyState:@"idle"];
+    }
     if ([_state isEqualToString:@"rec"]) {
         [self flashHint:@"长按停止"];
         return;
@@ -319,6 +345,7 @@ static const CGFloat kBallSize = 62.0;
         _unconfirmed = NO;
         RFHudLog(@"点击 -> HUD 开始录音");
         RFPostStatus([NSString stringWithFormat:@"rec %.0f", [[NSDate date] timeIntervalSince1970]]);
+        [[RFLocalAPI shared] setPhase:@"rec" reply:@""];
         [self applyState:@"rec"];
         _recordStart = [NSDate date];
         _stateSince = [[NSDate date] timeIntervalSince1970];
@@ -345,15 +372,16 @@ static const CGFloat kBallSize = 62.0;
         NSString *path = [[RFRecorder shared] stop];
         _hudRecording = NO;
         _recordStart = nil;
-        if (path.length) {
-            RFHudLog(@"长按 -> HUD 停止，交给 App 上传");
-            RFSendCommand([NSString stringWithFormat:@"audio %@", path]);
-        } else {
-            RFHudLog(@"长按 -> HUD 停止但没有文件");
-            RFSendCommand(@"stop");
-        }
         RFPostStatus(@"busy");
         [self applyState:@"busy"];
+        if (path.length) {
+            RFHudLog(@"长按 -> HUD 停止，自己上传");
+            [self uploadRecording:path];
+        } else {
+            RFHudLog(@"长按 -> HUD 停止但没有文件");
+            [[RFLocalAPI shared] setPhase:@"err" reply:@""];
+            [self applyState:@"err"];
+        }
         return;
     }
 
@@ -374,6 +402,47 @@ static const CGFloat kBallSize = 62.0;
     c.x = MAX(half + 2, MIN(bounds.size.width - half - 2, c.x));
     c.y = MAX(half + 30, MIN(bounds.size.height - half - 10, c.y));
     _ball.center = c;
+}
+
+- (void)uploadRecording:(NSString *)path
+{
+    [[RFLocalAPI shared] setPhase:@"busy" reply:@""];
+    __weak RFBallViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *err = nil;
+        NSString *text = [RFUploader transcribeFile:path error:&err];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            RFBallViewController *me = weakSelf;
+            if (!me) return;
+            if (text.length) {
+                RFHudLog([NSString stringWithFormat:@"HUD 转写完成 %lu 字", (unsigned long)text.length]);
+                [[RFLocalAPI shared] setPhase:@"done" reply:text];
+                RFPostStatus(@"idle");
+                [me applyState:@"done"];
+                // 8 秒内快捷指令还没来取，就自己收起，免得一直挂着
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if ([me->_state isEqualToString:@"done"]) [me applyState:@"idle"];
+                });
+            } else {
+                RFHudLog([NSString stringWithFormat:@"HUD 转写失败：%@", err ?: @"未知"]);
+                [[RFLocalAPI shared] setPhase:@"err" reply:@""];
+                RFPostStatus(@"err 转写失败");
+                [me applyState:@"err"];
+            }
+        });
+    });
+}
+
+/// 快捷指令已经把文字取走、马上写进剪贴板：给一个醒目的"可粘贴"提示
+- (void)flashReady
+{
+    [self applyState:@"ready"];
+    __weak RFBallViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RFBallViewController *me = weakSelf;
+        if (me && [me->_state isEqualToString:@"ready"]) [me applyState:@"idle"];
+    });
 }
 
 - (void)flashHint:(NSString *)text

@@ -146,11 +146,12 @@ final class AppModel: ObservableObject {
         Log.add("App 启动 pid=\(getpid()) uid=\(getuid())")
         AppModel.killStaleInstances()
         Notifier.request()
+        // 8765 现在由 HUD（root 进程）自己监听，App 不再抢这个端口
         LocalServer.shared.handler = { [weak self] path in
             guard let self = self else { return ("text/plain", "") }
             return self.route(path)
         }
-        LocalServer.shared.start()
+        Cfg.syncToSharedFile()
         bootHUD()
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
@@ -771,6 +772,7 @@ final class AppModel: ObservableObject {
 
     func saveConfig() {
         Cfg.save(baseURL: baseURL, token: token, language: language)
+        Cfg.syncToSharedFile()
         status = "已保存网关设置"
     }
 

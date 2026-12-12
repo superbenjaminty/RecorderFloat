@@ -27,6 +27,19 @@ enum Cfg {
         return v
     }
 
+    /// HUD 是 root 进程，读不到 App 的 UserDefaults，
+    /// 所以把网关配置同步一份到共享目录，两边都能读。
+    static func syncToSharedFile() {
+        let dict: [String: String] = [
+            "baseURL": baseURL,
+            "token": token,
+            "language": language,
+        ]
+        let path = "/var/mobile/Library/Caches/com.recorderfloat.cfg.json"
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []) else { return }
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+
     static func save(baseURL: String, token: String, language: String) {
         let d = UserDefaults.standard
         d.set(baseURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: kBaseURL)
