@@ -97,3 +97,60 @@ BOOL RFInjectPaste(void)
     });
     return YES;
 }
+
+// ===== v6.9：辅助功能（AX）插入 =====
+typedef CFTypeRef (*RFAXCreateSystemWideFn)(void);
+typedef int32_t (*RFAXCopyAttrFn)(CFTypeRef, CFStringRef, CFTypeRef *);
+typedef int32_t (*RFAXSetAttrFn)(CFTypeRef, CFStringRef, CFTypeRef);
+
+static RFAXCreateSystemWideFn gAXSystemWide = NULL;
+static RFAXCopyAttrFn gAXCopyAttr = NULL;
+static RFAXSetAttrFn gAXSetAttr = NULL;
+static BOOL gAXLoaded = NO;
+
+static void RFAXLoad(void)
+{
+    if (gAXLoaded) return;
+    gAXLoaded = YES;
+
+    const char *paths[] = {
+        "/System/Library/PrivateFrameworks/Accessibility.framework/Accessibility",
+        "/usr/lib/libAccessibility.dylib",
+    };
+    void *h = NULL;
+    for (int i = 0; i < 2 && !h; i++) h = dlopen(paths[i], RTLD_LAZY);
+    if (!h) {
+        RFHudLog(@"AX：Accessibility 打不开");
+        return;
+    }
+    *(void **)(&gAXSystemWide) = dlsym(h, "AXUIElementCreateSystemWide");
+    *(void **)(&gAXCopyAttr) = dlsym(h, "AXUIElementCopyAttributeValue");
+    *(void **)(&gAXSetAttr) = dlsym(h, "AXUIElementSetAttributeValue");
+    RFHudLog([NSString stringWithFormat:@"AX 就绪 sys=%d copy=%d set=%d",
+              gAXSystemWide != NULL, gAXCopyAttr != NULL, gAXSetAttr != NULL]);
+}
+
+BOOL RFInjectSelectedText(NSString *text)
+{
+    RFAXLoad();
+    if (!text.length || !gAXSystemWide || !gAXCopyAttr || !gAXSetAttr) return NO;
+
+    CFTypeRef sys = gAXSystemWide();
+    if (!sys) {
+        RFHudLog(@"AX：拿不到系统级元素");
+        return NO;
+    }
+    CFTypeRef focused = NULL;
+    int32_t rc = gAXCopyAttr(sys, CFSTR("AXFocusedUIElement"), &focused);
+    if (rc != 0 || !focused) {
+        RFHudLog([NSString stringWithFormat:@"AX：没有焦点元素 rc=%d", rc]);
+        CFRelease(sys);
+        return NO;
+    }
+
+    int32_t wrc = gAXSetAttr(focused, CFSTR("AXSelectedText"), (CFTypeRef)text);
+    RFHudLog([NSString stringWithFormat:@"AX：写入 AXSelectedText 返回 %d", wrc]);
+    CFRelease(focused);
+    CFRelease(sys);
+    return wrc == 0;
+}

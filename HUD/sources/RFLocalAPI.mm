@@ -173,15 +173,8 @@
         // 快捷指令把文字拷进剪贴板后调这个：HUD 直接按一次 ⌘V 帮它粘进输入框
         NSString *expect = [self currentReply];
 
-        // v6.7 实验：先自己试着直写剪贴板。成功的话就不依赖快捷指令那一步；
-        // 失败也没关系，快捷指令已经写好了同样的文字，⌘V 照样能用。
-        if (expect.length) {
-            if ([NSThread isMainThread]) {
-                RFClipProbeWrite(expect);
-            } else {
-                dispatch_sync(dispatch_get_main_queue(), ^{ RFClipProbeWrite(expect); });
-            }
-        }
+        // v6.9：直写实验已证伪（A/B/C 全部一致=0、PBPasteboard 不存在），
+        // 这一步会反复改写剪贴板，改成只在 /cliptest 里手动跑，常规流程不再碰它。
         NSString *clip = nil;
         @try { clip = UIPasteboard.generalPasteboard.string; } @catch (NSException *ex) { clip = nil; }
 
@@ -190,6 +183,24 @@
             return @"skip";
         }
         if (!clip.length) RFHudLog(@"注入：读不到剪贴板内容，无法校验，仍尝试插入");
+
+        // v6.9：优先走 AX 直接把文字写进焦点输入框（不依赖目标 App 是否吃 ⌘V），
+        // 失败再退回合成 ⌘V。
+        if (expect.length) {
+            __block BOOL axOK = NO;
+            if ([NSThread isMainThread]) {
+                axOK = RFInjectSelectedText(expect);
+            } else {
+                dispatch_sync(dispatch_get_main_queue(), ^{ axOK = RFInjectSelectedText(expect); });
+            }
+            if (axOK) {
+                RFHudLog(@"注入：AX 插入成功");
+                RFPostHUDCommand(@"pasted");
+                return @"ok-ax";
+            }
+            RFHudLog(@"注入：AX 没插进去，改用 ⌘V");
+        }
+
         BOOL ok = RFInjectPaste();
         if (ok) RFPostHUDCommand(@"pasted");
         return ok ? @"ok" : @"fail";
