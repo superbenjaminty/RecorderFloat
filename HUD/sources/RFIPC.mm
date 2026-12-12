@@ -200,14 +200,9 @@ BOOL RFKillHUDBySelf(void)
     return rc == 0;
 }
 
-BOOL RFStartHUD(void)
+static BOOL RFSpawnHUDBinary(void)
 {
     NSString *exe = RFExecutablePath();
-
-    if (RFHUDIsRunning()) {
-        RFHudLog(@"HUD 已在运行（心跳有效），不重复启动");
-        return YES;
-    }
     unlink(RFPIDFile.fileSystemRepresentation);
 
     const char *path = exe.fileSystemRepresentation;
@@ -228,6 +223,21 @@ BOOL RFStartHUD(void)
     RFHudLog([NSString stringWithFormat:@"spawn HUD rc=%d pid=%d exe=%@", rc, pid, exe]);
     if (rc != 0) return NO;
     return YES;
+}
+
+BOOL RFStartHUD(void)
+{
+    if (RFHUDIsRunning()) {
+        RFHudLog(@"HUD 已在运行（心跳有效），不重复启动");
+        return YES;
+    }
+    return RFSpawnHUDBinary();
+}
+
+BOOL RFRestartHUD(void)
+{
+    RFHudLog(@"HUD 强制重启：清掉旧 pid 文件后重新 spawn");
+    return RFSpawnHUDBinary();
 }
 
 void RFStopHUD(void)

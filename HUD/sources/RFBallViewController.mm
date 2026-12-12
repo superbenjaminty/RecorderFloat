@@ -202,6 +202,11 @@ static const CGFloat kBallSize = 62.0;
     [api setPhase:@"idle" reply:@""];
     BOOL apiOK = [api startOnPort:8765];
     RFHudLog(apiOK ? @"HUD 本地接口就绪 http://127.0.0.1:8765" : @"HUD 本地接口监听失败 8765");
+    if (!apiOK) {
+        // 端口多半被上一轮还没退干净的 HUD 占着：等它走，抢到就继续，抢不到就自己让位，
+        // 免得留下一个"有球但没接口"的僵尸（快捷指令会报无法连接服务器）
+        [self retryBindCount:1];
+    }
 
     // 自尽哨兵：App 被卸载后本进程的可执行文件会被删掉，
     // 这时候留着球没有意义（也没人能指挥它），自己退出
@@ -493,6 +498,22 @@ static const CGFloat kBallSize = 62.0;
             self->_ball.caption.text = old;
             [self applyState:@"idle"];
         }
+    });
+}
+
+
+- (void)retryBindCount:(int)n
+{
+    if (n > 5) {
+        RFHudLog(@"HUD 本地接口连续 6 次抢不到 8765，本球退出（避免僵尸球）");
+        unlink("/var/mobile/Library/Caches/com.recorderfloat.hud.pid");
+        exit(0);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BOOL ok = [[RFLocalAPI shared] startOnPort:8765];
+        RFHudLog([NSString stringWithFormat:@"HUD 本地接口重试第 %d 次 %@", n, ok ? @"成功" : @"仍失败"]);
+        if (!ok) [self retryBindCount:n + 1];
     });
 }
 

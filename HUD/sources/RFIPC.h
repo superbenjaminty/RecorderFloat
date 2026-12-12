@@ -42,6 +42,8 @@ void RFPostStatus(NSString *status);     // 写状态并通知 HUD
 BOOL RFHUDIsRunning(void);
 void RFPostHUDHeartbeat(void);          // HUD 每 5 秒续一次心跳
 BOOL RFStartHUD(void);
+/// 不看心跳，直接把旧 pid 文件清掉重新 spawn（用于"心跳还新鲜但端口没人听"的假活情况）
+BOOL RFRestartHUD(void);
 
 /// 用 root 身份运行一次 -exit，强杀当前悬浮球（普通 App 身份杀不动 root 进程）
 BOOL RFKillHUDBySelf(void);                   // posix_spawn 自己，root persona，带 -hud

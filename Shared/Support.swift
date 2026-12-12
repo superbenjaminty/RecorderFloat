@@ -305,3 +305,36 @@ private extension Data {
         if let d = text.data(using: .utf8) { append(contentsOf: d) }
     }
 }
+/// v6.8：真的连一下本机端口，判断服务是否在听。
+/// 只看心跳文件会被"刚死掉的进程残留的最后一拍"骗到，这是 8765 没人听却以为球还活着的根因。
+func RFPortOpen(_ port: UInt16, host: String = "127.0.0.1", timeout: TimeInterval = 0.15) -> Bool {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    if fd < 0 { return false }
+    defer { close(fd) }
+
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr(host)
+
+    let flags = fcntl(fd, F_GETFL, 0)
+    _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+
+    var a = addr
+    let r = withUnsafePointer(to: &a) { p -> Int32 in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sp in
+            connect(fd, sp, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    if r == 0 { return true }
+    if errno != EINPROGRESS { return false }
+
+    var fds = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+    let pr = poll(&fds, 1, Int32(timeout * 1000))
+    if pr <= 0 { return false }
+
+    var err: Int32 = 0
+    var len = socklen_t(MemoryLayout<Int32>.size)
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+    return err == 0
+}

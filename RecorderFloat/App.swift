@@ -138,6 +138,8 @@ final class AppModel: ObservableObject {
 
     private var ticker: Timer?
     private var keepAlive: AVAudioPlayer?
+    private var hudWatchdog: Timer?
+    private var lastSpawnAt = Date.distantPast
     private var keepAliveRetry: Timer?
     private var cmdToken: Int32 = 0
     @Published var hudOn = false
@@ -266,6 +268,58 @@ final class AppModel: ObservableObject {
         return d
     }
 
+    /// v6.8：心跳新鲜 ≠ 活着。重装 App 时旧 HUD 会在"可执行文件被替换"后自尽，
+    /// 而那一瞬间心跳文件还是新鲜的，App 会误判"已在运行"不再拉起，
+    /// 结果就是 8765 无人监听、其他 App 里快捷指令报"无法连接服务器"。
+    /// 判据改成：心跳有效 且 8765 真的能连上。
+    private func ensureHUD() {
+        let alive = RFHUDIsRunning()
+        let portUp = RFPortOpen(8765)
+        if alive && portUp {
+            hudOn = true
+            Log.add("HUD 已在运行且 8765 在听，不重复启动")
+            return
+        }
+        if !alive {
+            Log.add("HUD 不在（心跳失效），拉起")
+            hudOn = RFStartHUD()
+        } else {
+            // 心跳新鲜但端口不通：典型的重装竞态，强制换一个新的
+            if Date().timeIntervalSince(lastSpawnAt) > 5 {
+                lastSpawnAt = Date()
+                Log.add("HUD 心跳还在但 8765 不通，强制重启")
+                hudOn = RFRestartHUD()
+            } else {
+                Log.add("HUD 刚拉起不久，等它绑端口，先不重复 spawn")
+                hudOn = true
+            }
+        }
+        Log.add("HUD 启动 \(hudOn)")
+
+        // 端口是异步绑上的：2.5 秒后再验一次，仍不通就再来一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self else { return }
+            if RFPortOpen(8765) { return }
+            guard Date().timeIntervalSince(self.lastSpawnAt) > 5 else { return }
+            self.lastSpawnAt = Date()
+            Log.add("HUD 2.5 秒后仍未监听 8765，再拉起一次")
+            self.hudOn = RFRestartHUD()
+        }
+    }
+
+    /// 看门狗：球被系统/重装悄悄带走时自己补一个回来
+    private func startHUDWatchdog() {
+        guard hudWatchdog == nil else { return }
+        hudWatchdog = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if RFPortOpen(8765) { return }
+            guard Date().timeIntervalSince(self.lastSpawnAt) > 8 else { return }
+            self.lastSpawnAt = Date()
+            Log.add("看门狗：8765 不通，重新拉起悬浮球")
+            self.hudOn = RFRestartHUD()
+        }
+    }
+
     /// 拉起 HUD（同一个二进制 + -hud，root persona），并挂上命令监听
     func bootHUD(forceShow: Bool = false) {
         startKeepAlive()
@@ -284,8 +338,8 @@ final class AppModel: ObservableObject {
             }
         }
         Log.add("IPC 目录 \(RFPath.cacheRoot)")
-        hudOn = RFStartHUD()
-        Log.add("HUD 启动 \(hudOn)")
+        ensureHUD()
+        startHUDWatchdog()
         // v6.2：球平时是收起的，"重新拉起"这种显式动作要真的把球叫出来
         if forceShow && hudOn {
             RFPostHUDCommand("show")
