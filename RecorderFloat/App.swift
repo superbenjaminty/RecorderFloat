@@ -644,6 +644,22 @@ final class AppModel: ObservableObject {
             setPhase("busy")
             Log.add("本地接口 /stop")
             return ("text/plain", "stop")
+        case "/wait":
+            // 长轮询：挂住这条连接，等转写完成直接把文字返回给快捷指令。
+            // 快捷指令侧就只剩「获取 URL 内容 → 拷贝到剪贴板」两步，不用变量、不用循环。
+            let deadline = Date().addingTimeInterval(45)
+            var text = ""
+            while Date() < deadline {
+                let snap = DispatchQueue.main.sync { (self.phase, self.result) }
+                if snap.0 == "done" {
+                    text = snap.1
+                    break
+                }
+                if snap.0.hasPrefix("err") { break }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            Log.add("接口 /wait 返回 \(text.count) 字")
+            return ("text/plain", text)
         case "/status":
             return ("text/plain", phase)
         case "/last":
