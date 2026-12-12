@@ -114,7 +114,7 @@
          "Content-Length: %lu\r\nConnection: close\r\n\r\n%@",
         (unsigned long)[body dataUsingEncoding:NSUTF8StringEncoding].length, body];
     NSData *out = [resp dataUsingEncoding:NSUTF8StringEncoding];
-    const uint8_t *p = out.bytes;
+    const uint8_t *p = (const uint8_t *)out.bytes;
     NSUInteger off = 0;
     while (off < out.length) {
         ssize_t w = send(client, p + off, out.length - off, 0);
