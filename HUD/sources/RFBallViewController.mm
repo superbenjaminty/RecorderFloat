@@ -5,6 +5,7 @@
 
 #import "RFBallViewController.h"
 #import "RFIPC.h"
+#import "RFRecorder.h"
 #import <notify.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -80,6 +81,7 @@ static const CGFloat kBallSize = 62.0;
     NSString *_lastRaw;    // 上次读到的状态文件内容
     NSTimeInterval _stateSince;
     BOOL _unconfirmed;     // 刚发过 start，还没等到 App 回报 rec
+    BOOL _hudRecording;    // 由 HUD 这个 root 进程自己在录
 }
 
 - (void)viewDidLoad
@@ -197,6 +199,11 @@ static const CGFloat kBallSize = 62.0;
     NSTimeInterval since = [[NSDate date] timeIntervalSince1970] - _stateSince;
 
     if ([_state isEqualToString:@"rec"]) {
+        if (_hudRecording && [[RFRecorder shared] elapsed] > 120) {
+            RFHudLog(@"HUD 录音超过 120s，强制停止");
+            [self onLongPress:nil];
+            return;
+        }
         if (_recordStart) {
             int total = (int)(-[_recordStart timeIntervalSinceNow]);
             _ball.caption.text = [NSString stringWithFormat:@"%d:%02d", total / 60, total % 60];
@@ -228,12 +235,26 @@ static const CGFloat kBallSize = 62.0;
 - (void)onTap
 {
     if ([_state isEqualToString:@"rec"]) {
-        // 录音中单击不做事，避免误触；停止靠长按
         [self flashHint:@"长按停止"];
         return;
     }
+
+    // 优先由 HUD（root）自己录：普通 App 进程在后台开麦会被系统拒绝
+    NSString *err = nil;
+    if ([[RFRecorder shared] start:&err]) {
+        _hudRecording = YES;
+        _unconfirmed = NO;
+        RFHudLog(@"点击 -> HUD 开始录音");
+        RFPostStatus([NSString stringWithFormat:@"rec %.0f", [[NSDate date] timeIntervalSince1970]]);
+        [self applyState:@"rec"];
+        _recordStart = [NSDate date];
+        _stateSince = [[NSDate date] timeIntervalSince1970];
+        return;
+    }
+
+    RFHudLog([NSString stringWithFormat:@"HUD 开麦失败（%@），退回让 App 录", err ?: @"原因未知"]);
+    _hudRecording = NO;
     RFSendCommand(@"start");
-    RFHudLog(@"点击 -> start");
     [self applyState:@"rec"];
     _recordStart = [NSDate date];
     _stateSince = [[NSDate date] timeIntervalSince1970];
@@ -242,11 +263,27 @@ static const CGFloat kBallSize = 62.0;
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g
 {
-    if (g.state != UIGestureRecognizerStateBegan) return;
+    if (g && g.state != UIGestureRecognizerStateBegan) return;
     if (![_state isEqualToString:@"rec"]) {
         [self flashHint:@"没在录"];
         return;
     }
+    if (_hudRecording) {
+        NSString *path = [[RFRecorder shared] stop];
+        _hudRecording = NO;
+        _recordStart = nil;
+        if (path.length) {
+            RFHudLog(@"长按 -> HUD 停止，交给 App 上传");
+            RFSendCommand([NSString stringWithFormat:@"audio %@", path]);
+        } else {
+            RFHudLog(@"长按 -> HUD 停止但没有文件");
+            RFSendCommand(@"stop");
+        }
+        RFPostStatus(@"busy");
+        [self applyState:@"busy"];
+        return;
+    }
+
     RFSendCommand(@"stop");
     RFHudLog(@"长按 -> stop");
     [self applyState:@"busy"];

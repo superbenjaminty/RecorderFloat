@@ -193,6 +193,11 @@ final class AppModel: ObservableObject {
                     case "start": if !self.isRecording { self.start() }
                     case "stop": self.stop()
                     case "toggle": if self.isRecording { self.stop() } else { self.start() }
+                    case "audio":
+                        // HUD（root）已经录好，这里只负责上传和进剪贴板
+                        let path = raw.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+                        if path.isEmpty { Log.add("audio 命令缺少路径") }
+                        else { self.upload(audioPath: path) }
                     default: break
                     }
                 }
@@ -371,11 +376,23 @@ final class AppModel: ObservableObject {
         volumeWatch?.invalidate()
         volumeWatch = nil
         let url = engine.stop()
+        guard let audio = url else {
+            busy = false
+            status = "没有录音文件"
+            RFPostStatus("err 没有录音文件")
+            pip.stop()
+            return
+        }
+        upload(audioPath: audio.path, cleanup: true)
+    }
+
+    /// 上传 → 转写 → 写剪贴板。HUD 录的文件也走这里。
+    func upload(audioPath: String, cleanup: Bool = true) {
         status = "识别中…"
         busy = true
 
-        // 关键：录音一停就没有音频了，后台 App 会在几秒内被挂起，上传就卡在“上传中”。
-        // 所以立刻把静音保活接回来，再向系统要一段后台时间兜住整个上传。
+        // 录音一停就没有音频了，后台 App 会被挂起，所以立刻把静音保活接回来，
+        // 再向系统要一段后台时间兜住整个上传。
         if keepAlive?.isPlaying == true {
             // 已经在响
         } else if keepAlive != nil {
@@ -387,21 +404,13 @@ final class AppModel: ObservableObject {
         RFPostStatus("busy")
         logText = Log.read()
 
-        guard let audio = url else {
-            busy = false
-            status = "没有录音文件"
-            RFPostStatus("err 没有录音文件")
-            UIApplication.shared.endBackgroundTask(bgTask)
-            pip.stop()
-            return
-        }
-
+        let audio = URL(fileURLWithPath: audioPath)
         Task {
             let t0 = Date()
             defer {
                 busy = false
                 UIApplication.shared.endBackgroundTask(bgTask)
-                try? FileManager.default.removeItem(at: audio)
+                if cleanup { try? FileManager.default.removeItem(at: audio) }
                 logText = Log.read()
                 Log.add("上传流程结束，耗时 \(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
             }
