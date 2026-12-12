@@ -198,6 +198,20 @@
                 RFPostHUDCommand(@"pasted");
                 return @"ok-ax";
             }
+            // v7.1：系统级取不到焦点元素，再针对前台 App 试一次
+            if (expect.length) {
+                __block BOOL appOK = NO;
+                if ([NSThread isMainThread]) {
+                    appOK = RFInjectSelectedTextViaApp(expect);
+                } else {
+                    dispatch_sync(dispatch_get_main_queue(), ^{ appOK = RFInjectSelectedTextViaApp(expect); });
+                }
+                if (appOK) {
+                    RFHudLog(@"注入：AX(应用级) 插入成功");
+                    RFPostHUDCommand(@"pasted");
+                    return @"ok-ax";
+                }
+            }
             RFHudLog(@"注入：AX 没插进去，改用 ⌘V");
         }
 
