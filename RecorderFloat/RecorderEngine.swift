@@ -69,13 +69,6 @@ final class RecorderEngine {
         Log.add("RECORD 开始 \(url.lastPathComponent)")
     }
 
-    /// 当前输入电平（dB，-160…0）。用来判断"说完了没有"。
-    func level() -> Float {
-        guard let r = recorder, r.isRecording else { return -160 }
-        r.updateMeters()
-        return r.averagePower(forChannel: 0)
-    }
-
     @discardableResult
     func stop() -> URL? {
         guard let r = recorder else { return nil }

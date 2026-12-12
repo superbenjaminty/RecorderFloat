@@ -89,10 +89,10 @@ final class AppModel: ObservableObject {
             pip.render(title: "正在录音", detail: Self.clock(e))
         }
 
-        // 电平
-        let power = engine.level()
+        // 电平（0…1，0.35 约等于 -32dB）
+        let power = engine.level
         let now = Date()
-        if power > -33 {
+        if power > 0.35 {
             speechStarted = true
             lastVoiceAt = now
         }
