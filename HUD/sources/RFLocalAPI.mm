@@ -9,6 +9,7 @@
 #import <netinet/in.h>
 #import <arpa/inet.h>
 #import <unistd.h>
+#import "RFInjector.h"
 
 @implementation RFLocalAPI {
     int _listenFD;
@@ -157,6 +158,21 @@
     }
     if ([path isEqualToString:@"/ping"]) {
         return @"recorderfloat";
+    }
+    if ([path isEqualToString:@"/inject"]) {
+        // 快捷指令把文字拷进剪贴板后调这个：HUD 直接按一次 ⌘V 帮它粘进输入框
+        NSString *expect = [self currentReply];
+        NSString *clip = nil;
+        @try { clip = UIPasteboard.generalPasteboard.string; } @catch (NSException *ex) { clip = nil; }
+
+        if (clip.length && expect.length && ![clip isEqualToString:expect]) {
+            RFHudLog(@"注入：剪贴板内容与本次转写不一致，跳过（防止粘错）");
+            return @"skip";
+        }
+        if (!clip.length) RFHudLog(@"注入：读不到剪贴板内容，无法校验，仍尝试插入");
+        BOOL ok = RFInjectPaste();
+        if (ok) RFPostHUDCommand(@"pasted");
+        return ok ? @"ok" : @"fail";
     }
     if ([path isEqualToString:@"/wait"]) {
         // 挂住这条连接等结果，取到就通知界面"可以粘贴了"

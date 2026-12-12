@@ -159,6 +159,14 @@ static const CGFloat kBallSize = 62.0;
             RFHudLog(@"命令 start：onTap 已返回");
         } else if ([cmd isEqualToString:@"stop"]) {
             [self onLongPress:nil];
+        } else if ([cmd isEqualToString:@"pasted"]) {
+            // 注入成功：文字已经在输入框里，不必再提示"可粘贴"
+            [self setBallVisible:YES];
+            [self flashHint:@"已插入" keep:1.2];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.3 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (![self->_state isEqualToString:@"rec"]) [self setBallVisible:NO];
+            });
         } else if ([cmd isEqualToString:@"show"]) {
             [self setBallVisible:YES];
         } else if ([cmd isEqualToString:@"hide"]) {

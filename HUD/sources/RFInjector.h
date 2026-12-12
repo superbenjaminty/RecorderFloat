@@ -1,0 +1,7 @@
+#import <Foundation/Foundation.h>
+
+// v6.5：往当前前台 App 的光标处"按一次 Cmd+V"。
+// 走 IOHIDEvent 合成硬件键盘事件，UIKit 会当成粘贴处理；
+// 没有焦点输入框 / 自绘编辑区不吃这个事件时，剪贴板里的文字仍在，用户手动粘贴即可。
+
+BOOL RFInjectPaste(void);   // 投递成功返回 YES（不代表一定落字）
