@@ -8,6 +8,9 @@
 #import "RFRecorder.h"
 #import <notify.h>
 #import <dlfcn.h>
+#import <sys/stat.h>
+
+static NSString *RFFrontmostBundleID(void);
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kBallSize = 62.0;
