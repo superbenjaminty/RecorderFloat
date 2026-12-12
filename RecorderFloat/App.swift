@@ -123,7 +123,7 @@ final class AppModel: ObservableObject {
         hudOn = RFStartHUD()
         Log.add("HUD 启动 \(hudOn)")
         if cmdToken == 0 {
-            notify_register_dispatch(RFCmdNotify, &cmdToken, DispatchQueue.main) { [weak self] _ in
+            notify_register_dispatch(RFCmdNotify, &cmdToken, DispatchQueue.main) { [weak self] (token: Int32) in
                 guard let self = self else { return }
                 guard let cmd = RFReadPendingCommand() else { return }
                 Log.add("HUD 命令 \(cmd)")
