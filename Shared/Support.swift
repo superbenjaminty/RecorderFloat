@@ -79,8 +79,30 @@ enum Log {
 
 /// 路径工具：no-sandbox 下容器可能不可写，统一走这里
 enum RFPath {
+    /// 沙盒身份下能写的是自己容器的 Caches；特权身份下容器不可写，退回全局 Caches。
+    /// 两个身份各自算各自的，HUD 与 App 可以落在不同目录。
+    private static var _cacheRoot: String?
+
+    static var cacheRoot: String {
+        if let r = _cacheRoot { return r }
+        var candidates: [String] = []
+        if let c = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path {
+            candidates.append(c)
+        }
+        candidates.append("/var/mobile/Library/Caches")
+        for c in candidates {
+            try? FileManager.default.createDirectory(atPath: c, withIntermediateDirectories: true)
+            if probeWrite(c + "/.rfprobe") {
+                _cacheRoot = c
+                return c
+            }
+        }
+        _cacheRoot = candidates.last!
+        return candidates.last!
+    }
+
     static func cache(_ name: String) -> String {
-        "/var/mobile/Library/Caches/\(name)"
+        cacheRoot + "/" + name
     }
 
     static func documents(_ name: String) -> String {

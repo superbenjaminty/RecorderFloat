@@ -44,36 +44,9 @@ jobs:
           cp -R "$APP" out/Payload/
           BIN="out/Payload/$(basename "$APP")/$(basename "$APP" .app)"
           codesign --remove-signature "$BIN" || true
-          ldid -SSupport/entitlements.plist "$BIN"
+          ldid -SSupport/app-entitlements.plist "$BIN"
           chmod 0755 "$BIN"
 
-          # 剪贴板子进程：普通身份（不带 platform-application / no-sandbox），
-          # 因为后台的特权进程连不上 pasteboardd
-          CONTENT_DIR="$(dirname "$BIN")"
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -arch arm64 -isysroot "$SDK" -mios-version-min=16.0 -O2 \
-            -fobjc-arc -framework Foundation -framework UIKit \
-            HUD/sources/RFClipTool.m -o "$CONTENT_DIR/rfclip_raw"
-          chmod 0755 "$CONTENT_DIR/rfclip_raw"
-
-          # 变体1：普通身份（只带 application-identifier）
-          cp "$CONTENT_DIR/rfclip_raw" "$CONTENT_DIR/rfclip_n"
-          codesign --remove-signature "$CONTENT_DIR/rfclip_n" || true
-          ldid -SSupport/clip-entitlements.plist "$CONTENT_DIR/rfclip_n"
-
-          # 变体2：与主程序同样的特权身份
-          cp "$CONTENT_DIR/rfclip_raw" "$CONTENT_DIR/rfclip_p"
-          codesign --remove-signature "$CONTENT_DIR/rfclip_p" || true
-          ldid -SSupport/entitlements.plist "$CONTENT_DIR/rfclip_p"
-
-          # 变体3：不带任何 entitlements 的裸签名
-          cp "$CONTENT_DIR/rfclip_raw" "$CONTENT_DIR/rfclip_b"
-          codesign --remove-signature "$CONTENT_DIR/rfclip_b" || true
-          ldid -S "$CONTENT_DIR/rfclip_b"
-
-          rm -f "$CONTENT_DIR/rfclip_raw"
-          chmod 0755 "$CONTENT_DIR"/rfclip_*
-          ls -l "$CONTENT_DIR"
           echo "--- entitlements ---"
           ldid -e "$BIN" | head -20
           cd out && zip -qry ../RecorderFloat.ipa Payload && cd ..

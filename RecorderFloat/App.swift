@@ -73,7 +73,8 @@ final class AppModel: ObservableObject {
 
     init() {
         Notifier.request()
-        bootHUD()
+        Log.add("沙盒身份测试版：悬浮球已停用，caches=\(RFPath.cacheRoot)")
+        // bootHUD()  // 本版用于验证沙盒身份下的剪贴板写入，HUD 需要特权身份，暂不启动
         pip.onStopRequested = { [weak self] in
             Task { @MainActor in self?.stop() }
         }
