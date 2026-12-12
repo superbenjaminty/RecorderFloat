@@ -62,6 +62,14 @@ struct ContentView: View {
                 }
 
                 Section {
+                    Button("运行自检（录音权限/会话全测一遍）") {
+                        model.selfTest()
+                    }
+                } footer: {
+                    Text("会依次尝试 4 种音频会话配置 + 一条 AVAudioEngine 采集路径，结果写进下面的日志。")
+                }
+
+                Section {
                     HStack {
                         Circle()
                             .fill(model.hudOn ? Color.green : Color.orange)

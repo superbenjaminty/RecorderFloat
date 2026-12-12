@@ -137,6 +137,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 自检：一次安装就能把原因定位
+    func selfTest() {
+        keepAlive?.pause()
+        let report = Diagnostics.run()
+        Log.add(report)
+        status = "自检完成，看日志"
+        logText = Log.read()
+        keepAlive?.play()
+    }
+
     // MARK: - 每 0.1 秒
 
     private var speechStarted = false

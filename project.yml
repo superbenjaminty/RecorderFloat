@@ -27,8 +27,8 @@ targets:
       properties:
         CFBundleDisplayName: 悬浮录音
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "2.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "2.2"
+        CFBundleVersion: "3"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -59,6 +59,7 @@ targets:
           - -lIOKit
           - -lSpringBoardServices
           - -lc++
+          - -lsqlite3
         CLANG_CXX_LANGUAGE_STANDARD: c++17
     scheme:
       testTargets: []
