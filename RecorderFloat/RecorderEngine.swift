@@ -11,6 +11,7 @@ final class RecorderEngine {
     private var handle: FileHandle?
     private var dataBytes = 0
     private var lastLevel: Float = 0
+    private var loggedFirst = false
 
     private(set) var startedAt: Date?
     private(set) var fileURL: URL?
@@ -110,18 +111,22 @@ final class RecorderEngine {
 
         var fed = false
         var error: NSError?
-        conv.convert(to: out, error: &error) { _, status in
+        let status = conv.convert(to: out, error: &error) { _, s in
             if fed {
-                status.pointee = .noDataNow
+                s.pointee = .noDataNow
                 return nil
             }
             fed = true
-            status.pointee = .haveData
+            s.pointee = .haveData
             return buffer
         }
         if let error = error {
             Log.add("转换失败 \(error.code)")
             return
+        }
+        if !loggedFirst {
+            loggedFirst = true
+            Log.add("首帧转换 out=\(out.frameLength) in=\(buffer.frameLength) status=\(status.rawValue)")
         }
         guard out.frameLength > 0, let ch = out.int16ChannelData?[0] else { return }
 

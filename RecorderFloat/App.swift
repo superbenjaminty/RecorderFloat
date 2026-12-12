@@ -89,14 +89,20 @@ final class AppModel: ObservableObject {
             try? Self.silentWav(seconds: 2).write(to: url)
         }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try AVAudioSession.sharedInstance().setActive(true)
+            // 会话可能因为别的 App 占着而激活失败；失败也照样播，播得动就有后台时间
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                let e = error as NSError
+                Log.add("保活会话未能激活 \(e.code)，仍尝试播放")
+            }
             let p = try AVAudioPlayer(contentsOf: url)
             p.numberOfLoops = -1
             p.volume = 0
-            p.play()
+            let ok = p.play()
             keepAlive = p
-            Log.add("保活音频启动")
+            Log.add("保活音频\(ok ? "启动" : "播放失败")")
         } catch {
             Log.add("保活失败 \(error.localizedDescription)")
         }
@@ -191,12 +197,19 @@ final class AppModel: ObservableObject {
     }
 
     /// 音量键当"停止键"：录音时会话是活的，KVO outputVolume 能收到。
+    private var volumeAtStart: Float = -1
+
     private func watchVolumeKey() {
         let session = AVAudioSession.sharedInstance()
-        volumeWatch = session.observe(\.outputVolume, options: [.new]) { [weak self] _, _ in
+        volumeAtStart = session.outputVolume
+        volumeWatch = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
             Task { @MainActor in
                 guard let self = self, self.isRecording else { return }
-                Log.add("音量键 -> 结束")
+                // 会话刚激活时系统会重报音量，前 1.2 秒的抖动不算用户按键
+                guard self.engine.elapsed > 1.2 else { return }
+                guard let v = change.newValue, abs(v - self.volumeAtStart) > 0.001 else { return }
+                self.volumeAtStart = v
+                Log.add("音量键 -> 结束 (vol \(v))")
                 self.stop()
             }
         }
