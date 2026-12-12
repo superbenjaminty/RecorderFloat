@@ -44,9 +44,30 @@ NSString *RFReadFile(NSString *path)
 
 void RFSendCommand(NSString *cmd)
 {
-    RFWriteFile(RFCmdFile, cmd);
+    // 追加而不是覆盖：快速点一下再长按，start 不会被 stop 顶掉
+    NSString *line = [NSString stringWithFormat:@"%@ %.0f\n", cmd, [[NSDate date] timeIntervalSince1970]];
+    FILE *f = fopen(RFCmdFile.fileSystemRepresentation, "a");
+    if (f) {
+        fputs(line.UTF8String, f);
+        fclose(f);
+        chmod(RFCmdFile.fileSystemRepresentation, 0666);
+    } else {
+        RFWriteFile(RFCmdFile, line);
+    }
     notify_post(RFCmdNotify.UTF8String);
     os_log(OS_LOG_DEFAULT, "[RF] send cmd %{public}@", cmd);
+}
+
+NSArray<NSString *> *RFReadPendingCommands(void)
+{
+    NSString *raw = RFReadFile(RFCmdFile);
+    RFWriteFile(RFCmdFile, @"");
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *line in [raw componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [out addObject:t];
+    }
+    return out;
 }
 
 NSString *RFReadStatus(void)

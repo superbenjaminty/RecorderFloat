@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
 
     private var ticker: Timer?
     private var keepAlive: AVAudioPlayer?
+    private var keepAliveRetry: Timer?
     private var cmdToken: Int32 = 0
     @Published var hudOn = false
 
@@ -84,29 +85,42 @@ final class AppModel: ObservableObject {
 
     /// 常驻：静音音频循环，让 App 不被挂起，球随时能叫醒它（不占麦克风，无黄点）
     private func startKeepAlive() {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("silence.wav")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? Self.silentWav(seconds: 2).write(to: url)
+        let path = RFPath.cache("silence.wav")
+        if !FileManager.default.fileExists(atPath: path) || sizeOf(path) < 44 {
+            let data = Self.silentWav(seconds: 2)
+            try? data.write(to: URL(fileURLWithPath: path))
+            chmod(path, 0o666)
         }
+        Log.add("保活音频文件 \(FileManager.default.fileExists(atPath: path) ? "就绪" : "写不进去") \(sizeOf(path)) bytes @\(path)")
+        if sizeOf(path) < 44 {
+            // 文件都造不出来，保活没法做
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
         do {
             // 会话可能因为别的 App 占着而激活失败；失败也照样播，播得动就有后台时间
             do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                try AVAudioSession.sharedInstance().setActive(true)
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
             } catch {
                 let e = error as NSError
                 Log.add("保活会话未能激活 \(e.code)，仍尝试播放")
             }
-            let p = try AVAudioPlayer(contentsOf: url)
+            let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
             p.numberOfLoops = -1
             p.volume = 0
             let ok = p.play()
             keepAlive = p
             Log.add("保活音频\(ok ? "启动" : "播放失败")")
+            if ok { keepAliveRetry?.invalidate(); keepAliveRetry = nil }
         } catch {
-            Log.add("保活失败 \(error.localizedDescription)")
+            let e = error as NSError
+            Log.add("保活失败 \(e.localizedDescription) [\(e.code)]")
         }
+    }
+
+    private func sizeOf(_ path: String) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0
     }
 
     private static func silentWav(seconds: Int) -> Data {
@@ -127,18 +141,46 @@ final class AppModel: ObservableObject {
     /// 拉起 HUD（同一个二进制 + -hud，root persona），并挂上命令监听
     func bootHUD() {
         startKeepAlive()
+        // 保活没播上（会话被抢/文件异常）就每 8 秒再试一次，直到拿到后台时间
+        if keepAlive?.isPlaying != true, keepAliveRetry == nil {
+            keepAliveRetry = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    if self.keepAlive?.isPlaying == true {
+                        self.keepAliveRetry?.invalidate()
+                        self.keepAliveRetry = nil
+                        return
+                    }
+                    self.startKeepAlive()
+                }
+            }
+        }
         hudOn = RFStartHUD()
         Log.add("HUD 启动 \(hudOn)")
         if cmdToken == 0 {
             notify_register_dispatch(RFCmdNotify, &cmdToken, DispatchQueue.main) { [weak self] (token: Int32) in
                 guard let self = self else { return }
-                guard let cmd = RFReadPendingCommand() else { return }
-                Log.add("HUD 命令 \(cmd)")
-                switch cmd {
-                case "start": if !self.isRecording { self.start() }
-                case "stop": self.stop()
-                case "toggle": if self.isRecording { self.stop() } else { self.start() }
-                default: break
+                let cmds = RFReadPendingCommands()
+                guard !cmds.isEmpty else { return }
+                for raw in cmds {
+                    let parts = raw.split(separator: " ")
+                    guard let name = parts.first.map(String.init) else { continue }
+                    // 带时间戳：App 被挂起醒来后，别再执行几分钟前的旧命令
+                    var age: TimeInterval = 0
+                    if parts.count > 1, let ts = Double(parts[1]) {
+                        age = Date().timeIntervalSince1970 - ts
+                    }
+                    if age > 6 {
+                        Log.add("丢弃过期命令 \(name)（\(Int(age))s 前）")
+                        continue
+                    }
+                    Log.add("HUD 命令 \(name)")
+                    switch name {
+                    case "start": if !self.isRecording { self.start() }
+                    case "stop": self.stop()
+                    case "toggle": if self.isRecording { self.stop() } else { self.start() }
+                    default: break
+                    }
                 }
             }
         }
@@ -237,6 +279,10 @@ final class AppModel: ObservableObject {
         pip.attach(view)
     }
 
+    func ensureKeepAlive() {
+        if keepAlive?.isPlaying != true { startKeepAlive() }
+    }
+
     func handle(url: URL) {
         Log.add("open url \(url.absoluteString)")
         let host = (url.host ?? "") + url.path
@@ -301,7 +347,13 @@ final class AppModel: ObservableObject {
 
         // 关键：录音一停就没有音频了，后台 App 会在几秒内被挂起，上传就卡在“上传中”。
         // 所以立刻把静音保活接回来，再向系统要一段后台时间兜住整个上传。
-        if keepAlive?.isPlaying == false { keepAlive?.play() }
+        if keepAlive?.isPlaying == true {
+            // 已经在响
+        } else if keepAlive != nil {
+            keepAlive?.play()
+        } else {
+            startKeepAlive()
+        }
         let bgTask = UIApplication.shared.beginBackgroundTask(withName: "rf-upload") { }
         RFPostStatus("busy")
         logText = Log.read()

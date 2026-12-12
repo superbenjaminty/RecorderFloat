@@ -24,7 +24,8 @@ NSString *RFReadStatus(void);            // idle / rec <unixtime> / busy / err <
 void RFHudLog(NSString *msg);            // HUD 进程写主日志，便于排查
 
 // 主 App 侧
-NSString * _Nullable RFReadPendingCommand(void);    // 读一次并清掉
+NSString * _Nullable RFReadPendingCommand(void);    // 读一次并清掉（旧接口）
+NSArray<NSString *> *RFReadPendingCommands(void);    // 读出全部待处理命令（每行 "cmd 时间戳"）
 void RFPostStatus(NSString *status);     // 写状态并通知 HUD
 
 // HUD 进程管理（主 App 调用）
