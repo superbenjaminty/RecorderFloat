@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: 悬浮录音
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "7.2"
-        CFBundleVersion: "37"
+        CFBundleShortVersionString: "7.3"
+        CFBundleVersion: "38"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -63,5 +63,34 @@ targets:
           - -lc++
           - -lsqlite3
         CLANG_CXX_LANGUAGE_STANDARD: c++17
+    dependencies:
+      - target: VoiceKeyboard
+        embed: true
     scheme:
       testTargets: []
+
+  VoiceKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+    info:
+      path: Support/VoiceKeyboard-Info.plist
+      properties:
+        CFBundleDisplayName: 语音键
+        CFBundleName: VoiceKeyboard
+        CFBundleShortVersionString: "7.3"
+        CFBundleVersion: "38"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hans
+            RequestsOpenAccess: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.recorderfloat.app.keyboard

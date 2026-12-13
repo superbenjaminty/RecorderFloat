@@ -47,6 +47,19 @@ jobs:
           ldid -SSupport/entitlements.plist "$BIN"
           chmod 0755 "$BIN"
 
+          EXT="out/Payload/$(basename "$APP")/PlugIns/VoiceKeyboard.appex"
+          if [ ! -d "$EXT" ]; then
+            echo "::error::键盘扩展没编进去：$EXT"
+            ls -R "out/Payload" | head -40
+            exit 1
+          fi
+          EBIN="$EXT/VoiceKeyboard"
+          codesign --remove-signature "$EBIN" || true
+          ldid -SSupport/keyboard-entitlements.plist "$EBIN"
+          chmod 0755 "$EBIN"
+          echo "--- appex entitlements ---"
+          ldid -e "$EBIN" | head -10
+
           echo "--- entitlements ---"
           ldid -e "$BIN" | head -20
           cd out && zip -qry ../RecorderFloat.ipa Payload && cd ..
