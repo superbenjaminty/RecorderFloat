@@ -27,10 +27,10 @@ targets:
     info:
       path: Support/Info.plist
       properties:
-        CFBundleDisplayName: 悬浮录音
+        CFBundleDisplayName: 语音键盘
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "7.4"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "7.5"
+        CFBundleVersion: "40"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -77,10 +77,10 @@ targets:
     info:
       path: Support/VoiceKeyboard-Info.plist
       properties:
-        CFBundleDisplayName: 语音键
+        CFBundleDisplayName: 语音键盘
         CFBundleName: VoiceKeyboard
-        CFBundleShortVersionString: "7.4"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "7.5"
+        CFBundleVersion: "40"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController

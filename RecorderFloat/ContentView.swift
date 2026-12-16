@@ -136,11 +136,11 @@ struct ContentView: View {
                 }
 
                 Section {
-                    Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → 选「语音键」")
-                    Text("点进「语音键」，打开「允许完全访问」（不开就没有网络权限）")
+                    Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → 选「语音键盘」")
+                    Text("点进「语音键盘」，打开「允许完全访问」（不开就没有网络权限）")
                     Text("任意输入框点地球键切过去：点麦克风说话，再点一下出字，直接写进光标处")
                 } header: {
-                    Text("语音键（键盘）")
+                    Text("语音键盘（键盘扩展）")
                 } footer: {
                     Text("这条不碰剪贴板，所以不会弹「是否允许粘贴」。录音还是悬浮球在做，用之前先在后台把球拉起来。键盘上的 ⌫ 可长按连删，「清空」删掉整段文字。")
                 }
@@ -173,7 +173,7 @@ struct ContentView: View {
                     Text("日志")
                 }
             }
-            .navigationTitle("悬浮录音")
+            .navigationTitle("语音键盘")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("取消") { model.cancel() }
