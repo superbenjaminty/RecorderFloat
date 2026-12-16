@@ -116,7 +116,7 @@ static NSDictionary *RFLoadConfig(void)
     }
     NSDictionary *cfg = RFLoadConfig();
     NSString *base = cfg[@"baseURL"];
-    if (![base isKindOfClass:[NSString class]] || !base.length) base = @"http://192.168.1.253:8082";
+    if (![base isKindOfClass:[NSString class]] || !base.length) base = @"http://192.168.1.253:8080";
     NSString *token = [cfg[@"token"] isKindOfClass:[NSString class]] ? cfg[@"token"] : @"";
     NSString *language = [cfg[@"language"] isKindOfClass:[NSString class]] ? cfg[@"language"] : @"";
 
