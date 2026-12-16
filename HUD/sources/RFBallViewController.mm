@@ -389,6 +389,8 @@ static const CGFloat kBallSize = 62.0;
     RFHudLog([NSString stringWithFormat:@"HUD 开麦失败（%@），退回让 App 录", err ?: @"原因未知"]);
     _hudRecording = NO;
     RFSendCommand(@"start");
+    // v7.4：兜底分支原来没写 phase，/status 一直停在 idle，键盘就以为没开录
+    [[RFLocalAPI shared] setPhase:@"rec" reply:@""];
     [self applyState:@"rec"];
     _recordStart = [NSDate date];
     _stateSince = [[NSDate date] timeIntervalSince1970];

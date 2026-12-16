@@ -18,6 +18,7 @@
     NSLock *_lock;
     NSString *_phase;
     NSString *_reply;
+    NSString *_deliveredTo;   // "" / "clip" / "kbd"：本次结果交给谁了
 }
 
 + (instancetype)shared
@@ -35,6 +36,7 @@
         _lock = [NSLock new];
         _phase = @"idle";
         _reply = @"";
+        _deliveredTo = @"";
     }
     return self;
 }
@@ -134,6 +136,7 @@
 
     if ([path isEqualToString:@"/start"]) {
         RFHudLog(@"HUD 接口 /start");
+        [_lock lock]; _deliveredTo = @""; [_lock unlock];
         if (self.onStartRequest) dispatch_sync(dispatch_get_main_queue(), self.onStartRequest);
         return @"start";
     }
@@ -200,8 +203,16 @@
         // 挂住这条连接等结果，取到就通知界面"可以粘贴了"
         NSTimeInterval deadline = [[NSDate date] timeIntervalSince1970] + 25.0;
         while ([[NSDate date] timeIntervalSince1970] < deadline) {
+            [_lock lock];
+            NSString *owner = [_deliveredTo copy];
+            [_lock unlock];
+            if ([owner isEqualToString:@"kbd"]) {
+                RFHudLog(@"/wait 本次已被语音键盘取走");
+                return @"";
+            }
             NSString *ph = [self currentPhase];
             if ([ph isEqualToString:@"done"]) {
+                [_lock lock]; _deliveredTo = @"clip"; [_lock unlock];
                 NSString *text = [self currentReply];
                 RFHudLog([NSString stringWithFormat:@"/wait 交付 %lu 字", (unsigned long)text.length]);
                 if (self.onTextDelivered) dispatch_async(dispatch_get_main_queue(), self.onTextDelivered);
@@ -214,6 +225,36 @@
             usleep(250 * 1000);
         }
         RFHudLog(@"/wait 超时");
+        return @"";
+    }
+    if ([path isEqualToString:@"/kb/wait"]) {
+        // 键盘专用等待：同一次录音如果已经被快捷指令取走，这里立刻返回空，
+        // 绝不重复交付，也不让键盘白挂 25 秒。
+        NSTimeInterval deadline = [[NSDate date] timeIntervalSince1970] + 25.0;
+        while ([[NSDate date] timeIntervalSince1970] < deadline) {
+            [_lock lock];
+            NSString *owner = [_deliveredTo copy];
+            [_lock unlock];
+            if ([owner isEqualToString:@"clip"]) {
+                RFHudLog(@"/kb/wait 本次已被快捷指令取走");
+                return @"";
+            }
+            NSString *ph = [self currentPhase];
+            if ([ph isEqualToString:@"done"]) {
+                [_lock lock];
+                _deliveredTo = @"kbd";
+                [_lock unlock];
+                NSString *text = [self currentReply];
+                RFHudLog([NSString stringWithFormat:@"/kb/wait 交付 %lu 字", (unsigned long)text.length]);
+                return text;
+            }
+            if ([ph hasPrefix:@"err"]) {
+                RFHudLog(@"/kb/wait 遇到错误状态");
+                return @"";
+            }
+            usleep(250 * 1000);
+        }
+        RFHudLog(@"/kb/wait 超时");
         return @"";
     }
     return @"recorderfloat ok";

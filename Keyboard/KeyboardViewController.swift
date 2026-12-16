@@ -1,41 +1,70 @@
 import UIKit
 
-/// 语音键：一个只干"说话转文字"的键盘。
+/// 语音键：只干一件事——说话，转成文字，写进光标处。
 ///
-/// 录音不在这里做（键盘扩展没有麦克风权限，Apple QA1872），
-/// 而是交给同一个 App 里的 root HUD：
-///   点麦克风 → GET /start → 再点一下 → GET /stop → GET /wait 取文字 → insertText
-/// 全程不碰剪贴板，所以不会弹"是否允许粘贴"。
+/// 录音不在键盘里做（键盘扩展没有麦克风权限，Apple QA1872），
+/// 交给同一个包里的 root HUD：
+///   点「说话」→ GET /start → 再点一下 → GET /stop → GET /kb/wait 取字 → insertText
+/// 全程不碰剪贴板，所以不会弹「是否允许粘贴」。
 ///
-/// 顺带加了几个编辑键：退格（可长按连删）、清空全文、空格、换行、切键盘、收起。
-final class KeyboardViewController: UIInputViewController {
+/// 布局（总高 106pt，无状态行，状态写在麦克风胶囊里）：
+///   ┌──────────┐  ┌─┐┌─┐┌─┐┌─┐
+///   │ 🎤 说话   │  │，││。││？││！│
+///   └──────────┘  └─┘└─┘└─┘└─┘
+///   ┌─┐┌──┐┌──┐┌────┐┌──┐┌─┐
+///   │🌐││⌫ ││清空││空格 ││换行││⌄│
+///   └─┘└──┘└──┘└────┘└──┘└─┘
+final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedback {
 
-    // MARK: - 控件
+    // MARK: - 麦克风状态
 
-    private let statusLabel = UILabel()
-    private let micButton = UIButton(type: .system)
-    private var keyButtons: [KeyButton] = []
+    private enum MicState {
+        case idle, offline, starting, recording, uploading, inserted, failed, noAccess
+    }
+
+    private var micState: MicState = .offline {
+        didSet { renderMic() }
+    }
+
+    private var pendingText: String = ""
+    private var lastInsertAt = Date.distantPast
 
     private var hudUp = false
     private var recording = false
     private var busy = false
     private var repeatTimer: Timer?
-
+    private var globeLongFired = false
     private let hud = HUDClient()
 
+    private let micButton = UIButton(type: .system)
+    private let globeButton = GlobeButton()
+
+    var enableInputClicksWhenVisible: Bool { true }
+
     // MARK: - 生命周期
+
+    override var needsInputModeSwitchKey: Bool { true }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         buildUI()
+        micState = .offline
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         recording = false
         busy = false
-        setStatus(hudUp ? "就绪，点麦克风说话" : "正在连悬浮球…")
         Task { await probeHUD() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !pendingText.isEmpty, view.window != nil {
+            let t = pendingText
+            pendingText = ""
+            deliver(t)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -49,10 +78,13 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        // 宿主插入/删除文字后不要残留"录音中"之类状态
-        if !recording && !busy && hudUp {
-            setStatus("就绪，点麦克风说话")
+        // 自己刚插入的文字也会触发这个回调，别把「已插入」冲掉
+        if Date().timeIntervalSince(lastInsertAt) < 1.5 { return }
+        switch micState {
+        case .recording, .uploading, .starting, .inserted, .noAccess: return
+        default: break
         }
+        micState = hudUp ? .idle : .offline
     }
 
     // MARK: - 界面
@@ -60,131 +92,179 @@ final class KeyboardViewController: UIInputViewController {
     private func buildUI() {
         view.backgroundColor = .clear
 
-        let height = view.heightAnchor.constraint(equalToConstant: 236)
+        let height = view.heightAnchor.constraint(equalToConstant: 106)
         height.priority = UILayoutPriority(999)
         height.isActive = true
 
-        statusLabel.font = .systemFont(ofSize: 12)
-        statusLabel.textColor = .secondaryLabel
-        statusLabel.textAlignment = .center
-        statusLabel.numberOfLines = 1
-        statusLabel.adjustsFontSizeToFitWidth = true
-        statusLabel.minimumScaleFactor = 0.8
-        statusLabel.text = "就绪"
-
-        var micConfig = UIButton.Configuration.filled()
-        micConfig.image = UIImage(systemName: "mic.fill",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
-        micConfig.baseBackgroundColor = .systemBlue
-        micConfig.baseForegroundColor = .white
-        micConfig.cornerStyle = .capsule
-        micButton.configuration = micConfig
+        var cfg = UIButton.Configuration.filled()
+        cfg.cornerStyle = .capsule
+        cfg.imagePadding = 5
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+            return out
+        }
+        micButton.configuration = cfg
         micButton.addTarget(self, action: #selector(tappedMic), for: .touchUpInside)
         micButton.translatesAutoresizingMaskIntoConstraints = false
-        micButton.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        micButton.heightAnchor.constraint(equalToConstant: 72).isActive = true
 
-        let micRow = UIView()
-        micRow.addSubview(micButton)
-        NSLayoutConstraint.activate([
-            micButton.centerXAnchor.constraint(equalTo: micRow.centerXAnchor),
-            micButton.centerYAnchor.constraint(equalTo: micRow.centerYAnchor),
-            micButton.topAnchor.constraint(equalTo: micRow.topAnchor, constant: 4),
-            micButton.bottomAnchor.constraint(equalTo: micRow.bottomAnchor, constant: -4)
+        let punctStack = UIStackView(arrangedSubviews: [
+            punctKey("，", alt: "、"),
+            punctKey("。", alt: "…"),
+            punctKey("？", alt: "；"),
+            punctKey("！", alt: "：")
         ])
+        punctStack.axis = .horizontal
+        punctStack.spacing = 5
+        punctStack.distribution = .fillEqually
 
-        let backspace = KeyButton(title: "⌫", hint: "退格", repeatable: true)
+        let topRow = UIStackView(arrangedSubviews: [micButton, punctStack])
+        topRow.axis = .horizontal
+        topRow.spacing = 6
+        topRow.alignment = .fill
+        micButton.widthAnchor.constraint(equalToConstant: 104).isActive = true
+
+        globeButton.setTitle("🌐", for: .normal)
+        globeButton.titleLabel?.font = .systemFont(ofSize: 16)
+        globeButton.backgroundColor = .tertiarySystemFill
+        globeButton.layer.cornerRadius = 7
+        globeButton.layer.cornerCurve = .continuous
+        globeButton.addTarget(self, action: #selector(tappedGlobe), for: .touchUpInside)
+        globeButton.onLongPress = { [weak self] event in
+            guard let self = self else { return }
+            self.globeLongFired = true
+            UIDevice.current.playInputClick()
+            if let event = event {
+                self.handleInputModeList(from: self.globeButton, with: event)
+            } else {
+                self.advanceToNextInputMode()
+            }
+        }
+        globeButton.translatesAutoresizingMaskIntoConstraints = false
+        globeButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
+
+        let backspace = plainKey("⌫")
         backspace.addTarget(self, action: #selector(backspaceDown), for: .touchDown)
-        backspace.addTarget(self, action: #selector(backspaceUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        backspace.addTarget(self, action: #selector(backspaceUp),
+                            for: [.touchUpInside, .touchUpOutside, .touchCancel])
 
-        let clear = KeyButton(title: "清空", hint: "删除全部文字")
+        let clear = plainKey("清空", font: 14)
         clear.addTarget(self, action: #selector(tappedClear), for: .touchUpInside)
-        clear.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
 
-        let space = KeyButton(title: "空格")
+        let space = plainKey("空格", font: 14)
         space.addTarget(self, action: #selector(tappedSpace), for: .touchUpInside)
 
-        let ret = KeyButton(title: "换行")
+        let ret = plainKey("换行", font: 14)
         ret.addTarget(self, action: #selector(tappedReturn), for: .touchUpInside)
 
-        let globe = KeyButton(title: "🌐")
-        globe.addTarget(self, action: #selector(tappedGlobe), for: .touchUpInside)
-
-        let dismiss = KeyButton(title: "⌄")
+        let dismiss = plainKey("⌄")
         dismiss.addTarget(self, action: #selector(tappedDismiss), for: .touchUpInside)
 
-        keyButtons = [backspace, clear, space, ret, globe, dismiss]
+        let keysStack = UIStackView(arrangedSubviews: [backspace, clear, space, ret, dismiss])
+        keysStack.axis = .horizontal
+        keysStack.spacing = 4
+        keysStack.distribution = .fillProportionally
 
-        let row = UIStackView(arrangedSubviews: keyButtons)
-        row.axis = .horizontal
-        row.spacing = 6
-        row.distribution = .fillProportionally
+        backspace.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.16).isActive = true
+        clear.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.19).isActive = true
+        space.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.33).isActive = true
+        ret.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.18).isActive = true
+        dismiss.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.14).isActive = true
 
-        // 退格给宽一点，其余均分
-        backspace.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.18).isActive = true
-        clear.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.18).isActive = true
-        space.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.26).isActive = true
-        ret.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.15).isActive = true
-        globe.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.115).isActive = true
-        dismiss.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: 0.115).isActive = true
+        let bottomRow = UIStackView(arrangedSubviews: [globeButton, keysStack])
+        bottomRow.axis = .horizontal
+        bottomRow.spacing = 4
+        bottomRow.alignment = .fill
 
-        let stack = UIStackView(arrangedSubviews: [statusLabel, micRow, row])
+        let stack = UIStackView(arrangedSubviews: [topRow, bottomRow])
         stack.axis = .vertical
         stack.spacing = 6
+        stack.distribution = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
 
+        topRow.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        bottomRow.heightAnchor.constraint(equalToConstant: 40).isActive = true
+
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
             stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8)
         ])
     }
 
-    // MARK: - 状态
-
-    private func setStatus(_ text: String) {
-        DispatchQueue.main.async {
-            self.statusLabel.text = text
+    private func renderMic() {
+        var cfg = micButton.configuration ?? UIButton.Configuration.filled()
+        cfg.cornerStyle = .capsule
+        let symbol = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        switch micState {
+        case .idle:
+            cfg.image = UIImage(systemName: "mic.fill", withConfiguration: symbol)
+            cfg.title = "说话"
+            cfg.baseBackgroundColor = UIColor(red: 0.20, green: 0.48, blue: 0.96, alpha: 1)
+            cfg.baseForegroundColor = .white
+        case .offline:
+            cfg.image = UIImage(systemName: "mic.slash.fill", withConfiguration: symbol)
+            cfg.title = "连不上"
+            cfg.baseBackgroundColor = .systemGray3
+            cfg.baseForegroundColor = .white
+        case .starting:
+            cfg.image = UIImage(systemName: "hourglass", withConfiguration: symbol)
+            cfg.title = "启动中"
+            cfg.baseBackgroundColor = .systemGray
+            cfg.baseForegroundColor = .white
+        case .recording:
+            cfg.image = UIImage(systemName: "stop.fill", withConfiguration: symbol)
+            cfg.title = "录音中"
+            cfg.baseBackgroundColor = UIColor(red: 0.90, green: 0.23, blue: 0.23, alpha: 1)
+            cfg.baseForegroundColor = .white
+        case .uploading:
+            cfg.image = UIImage(systemName: "hourglass", withConfiguration: symbol)
+            cfg.title = "转写中"
+            cfg.baseBackgroundColor = .systemGray
+            cfg.baseForegroundColor = .white
+        case .inserted:
+            cfg.image = UIImage(systemName: "checkmark", withConfiguration: symbol)
+            cfg.title = "已插入"
+            cfg.baseBackgroundColor = UIColor(red: 0.13, green: 0.66, blue: 0.38, alpha: 1)
+            cfg.baseForegroundColor = .white
+        case .failed:
+            cfg.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: symbol)
+            cfg.title = "没成功"
+            cfg.baseBackgroundColor = UIColor(red: 0.95, green: 0.55, blue: 0.10, alpha: 1)
+            cfg.baseForegroundColor = .white
+        case .noAccess:
+            cfg.image = UIImage(systemName: "lock.fill", withConfiguration: symbol)
+            cfg.title = "开完全访问"
+            cfg.baseBackgroundColor = UIColor(red: 0.95, green: 0.55, blue: 0.10, alpha: 1)
+            cfg.baseForegroundColor = .white
         }
-    }
-
-    private func setMic(recording isOn: Bool, busy isBusy: Bool) {
-        DispatchQueue.main.async {
-            var c = self.micButton.configuration
-            if isBusy {
-                c?.image = UIImage(systemName: "hourglass",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold))
-                c?.baseBackgroundColor = .systemGray
-            } else if isOn {
-                c?.image = UIImage(systemName: "stop.fill",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold))
-                c?.baseBackgroundColor = .systemRed
-            } else {
-                c?.image = UIImage(systemName: "mic.fill",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold))
-                c?.baseBackgroundColor = self.hudUp ? .systemBlue : .systemGray
-            }
-            self.micButton.configuration = c
-        }
+        micButton.configuration = cfg
     }
 
     // MARK: - 与 HUD 握手
 
     private func probeHUD() async {
+        guard hasFullAccess else {
+            micState = .noAccess
+            return
+        }
         let reply = await hud.get("/ping", timeout: 1.2)
-        let ok = (reply == "recorderfloat")
-        hudUp = ok
-        setMic(recording: recording, busy: busy)
-        setStatus(ok ? "就绪，点麦克风说话"
-                     : "连不上悬浮球：先打开「悬浮录音」App")
+        hudUp = (reply == "recorderfloat")
+        micState = hudUp ? .idle : .offline
     }
 
     // MARK: - 麦克风
 
     @objc private func tappedMic() {
+        UIDevice.current.playInputClick()
         guard !busy else { return }
+        guard hasFullAccess else {
+            micState = .noAccess
+            return
+        }
         if recording {
             Task { await finishRecording() }
         } else {
@@ -194,48 +274,81 @@ final class KeyboardViewController: UIInputViewController {
 
     private func beginRecording() async {
         busy = true
-        setMic(recording: false, busy: true)
-        setStatus("启动录音…")
-
+        micState = .starting
         let reply = await hud.get("/start", timeout: 4)
-        busy = false
-        if reply == nil {
+        guard reply != nil else {
+            busy = false
             hudUp = false
-            setMic(recording: false, busy: false)
-            setStatus("连不上悬浮球：先打开「悬浮录音」App")
+            micState = .offline
             return
         }
+        // /start 只是"我叫了"，真正开没开麦要看 /status 变成 rec
+        var confirmed = false
+        for _ in 0..<10 {
+            if let ph = await hud.get("/status", timeout: 1), ph == "rec" {
+                confirmed = true
+                break
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        busy = false
         hudUp = true
-        recording = true
-        setMic(recording: true, busy: false)
-        setStatus("录音中…说完再点一下")
+        if confirmed {
+            recording = true
+            micState = .recording
+        } else {
+            recording = false
+            micState = .failed
+            _ = await hud.get("/stop", timeout: 2)
+        }
     }
 
     private func finishRecording() async {
         busy = true
         recording = false
-        setMic(recording: false, busy: true)
-        setStatus("转写中…")
-
+        micState = .uploading
         _ = await hud.get("/stop", timeout: 4)
-        let text = await hud.get("/wait", timeout: 30) ?? ""
 
+        let text = await hud.get("/kb/wait", timeout: 30)
         busy = false
-        setMic(recording: false, busy: false)
 
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            setStatus("没拿到文字（看球的状态，或回 App 看日志）")
+            // 空返回：没听到 / 网关失败 / 已被快捷指令先取走，统一显示失败
+            micState = .failed
             return
         }
+        deliver(trimmed)
+    }
+
+    // MARK: - 上屏
+
+    private func deliver(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        guard view.window != nil else {
+            // 键盘刚好被收起，留着等下次弹出再写，别写进不知道哪个框
+            pendingText = trimmed
+            micState = .inserted
+            return
+        }
+
+        lastInsertAt = Date()
         textDocumentProxy.insertText(trimmed)
-        let preview = trimmed.count > 10 ? String(trimmed.prefix(10)) + "…" : trimmed
-        setStatus("已插入：\(preview)")
+        micState = .inserted
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self else { return }
+            if case .inserted = self.micState {
+                self.micState = self.hudUp ? .idle : .offline
+            }
+        }
     }
 
     // MARK: - 编辑键
 
     @objc private func backspaceDown() {
+        UIDevice.current.playInputClick()
         textDocumentProxy.deleteBackward()
         startRepeat()
     }
@@ -262,69 +375,132 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func tappedClear() {
+        UIDevice.current.playInputClick()
         let proxy = textDocumentProxy
-        // 光标先推到末尾，再从后往前全删
         if let after = proxy.documentContextAfterInput, !after.isEmpty {
             proxy.adjustTextPosition(byCharacterOffset: after.count)
         }
-        var guardCount = 0
-        while proxy.hasText && guardCount < 4000 {
+        var n = 0
+        while proxy.hasText && n < 800 {
             proxy.deleteBackward()
-            guardCount += 1
+            n += 1
         }
-        setStatus(guardCount > 0 ? "已清空" : "本来就空的")
+        micState = hudUp ? .idle : .offline
     }
 
     @objc private func tappedSpace() {
+        UIDevice.current.playInputClick()
         textDocumentProxy.insertText(" ")
     }
 
     @objc private func tappedReturn() {
+        UIDevice.current.playInputClick()
         textDocumentProxy.insertText("\n")
     }
 
     @objc private func tappedGlobe() {
+        UIDevice.current.playInputClick()
+        if globeLongFired {
+            globeLongFired = false
+            return
+        }
         advanceToNextInputMode()
     }
 
     @objc private func tappedDismiss() {
+        UIDevice.current.playInputClick()
         dismissKeyboard()
+    }
+
+    // MARK: - 造键
+
+    private func plainKey(_ title: String, font: CGFloat = 17) -> UIButton {
+        let b = KeyButton(type: .system)
+        b.setTitle(title, for: .normal)
+        b.setTitleColor(.label, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: font, weight: .regular)
+        b.titleLabel?.adjustsFontSizeToFitWidth = true
+        b.titleLabel?.minimumScaleFactor = 0.7
+        b.backgroundColor = .tertiarySystemFill
+        b.layer.cornerRadius = 7
+        b.layer.cornerCurve = .continuous
+        return b
+    }
+
+    private func punctKey(_ title: String, alt: String) -> UIButton {
+        let b = PunctButton(type: .system)
+        b.alt = alt
+        b.setTitle(title, for: .normal)
+        b.setTitleColor(.label, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 18, weight: .regular)
+        b.backgroundColor = .tertiarySystemFill
+        b.layer.cornerRadius = 7
+        b.layer.cornerCurve = .continuous
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(punctLongPress(_:)))
+        press.minimumPressDuration = 0.35
+        b.addGestureRecognizer(press)
+        b.addTarget(self, action: #selector(punctTap(_:)), for: .touchUpInside)
+        return b
+    }
+
+    @objc private func punctTap(_ sender: UIButton) {
+        UIDevice.current.playInputClick()
+        textDocumentProxy.insertText(sender.title(for: .normal) ?? "")
+    }
+
+    @objc private func punctLongPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, let b = g.view as? PunctButton, !b.alt.isEmpty else { return }
+        UIDevice.current.playInputClick()
+        textDocumentProxy.insertText(b.alt)
     }
 }
 
 // MARK: - 按键
 
 private final class KeyButton: UIButton {
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .quaternaryLabel : .tertiarySystemFill }
+    }
+}
 
-    private let repeatable: Bool
+/// 标点键：短按打本体，长按打第二层（、…；：）
+private final class PunctButton: UIButton {
+    var alt: String = ""
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .quaternaryLabel : .tertiarySystemFill }
+    }
+}
 
-    init(title: String, hint: String = "", repeatable: Bool = false) {
-        self.repeatable = repeatable
-        super.init(frame: .zero)
-        setTitle(title, for: .normal)
-        setTitleColor(.label, for: .normal)
-        titleLabel?.font = .systemFont(ofSize: 17, weight: .regular)
-        titleLabel?.adjustsFontSizeToFitWidth = true
-        titleLabel?.minimumScaleFactor = 0.7
-        backgroundColor = .tertiarySystemFill
-        layer.cornerRadius = 9
-        layer.cornerCurve = .continuous
-        heightAnchor.constraint(equalToConstant: 46).isActive = true
-        accessibilityHint = hint
+/// 地球键：短按切下一个，长按弹输入法列表（要拿到原始 UIEvent）
+private final class GlobeButton: UIButton {
+
+    var onLongPress: ((UIEvent?) -> Void)?
+    private var timer: Timer?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        timer?.invalidate()
+        let ev = event
+        timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            self?.onLongPress?(ev)
+        }
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        timer?.invalidate()
+        timer = nil
+    }
 
-    override var isHighlighted: Bool {
-        didSet {
-            backgroundColor = isHighlighted ? .quaternaryLabel : .tertiarySystemFill
-        }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        timer?.invalidate()
+        timer = nil
     }
 }
 
 // MARK: - HUD 客户端
 
-/// 只走本机 127.0.0.1:8765，接口都在 root HUD 里。
 private struct HUDClient {
 
     private var base: URL { URL(string: "http://127.0.0.1:8765")! }

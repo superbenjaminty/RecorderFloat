@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: 悬浮录音
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "7.3"
-        CFBundleVersion: "38"
+        CFBundleShortVersionString: "7.4"
+        CFBundleVersion: "39"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -79,8 +79,8 @@ targets:
       properties:
         CFBundleDisplayName: 语音键
         CFBundleName: VoiceKeyboard
-        CFBundleShortVersionString: "7.3"
-        CFBundleVersion: "38"
+        CFBundleShortVersionString: "7.4"
+        CFBundleVersion: "39"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
