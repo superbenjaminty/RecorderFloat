@@ -143,7 +143,8 @@ static const CGFloat kBallSize = 62.0;
     [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
         RFPostHUDHeartbeat();
         beat++;
-        NSString *st = weakSelf->_state ?: @"";
+        RFBallViewController *me = weakSelf;
+        NSString *st = me->_state ?: @"";
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
         BOOL changed = ![st isEqualToString:loggedState];
         BOOL due = (now - lastAliveLog) >= 600;
