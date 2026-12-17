@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: 语音键盘
         CFBundleName: RecorderFloat
-        CFBundleShortVersionString: "7.5"
-        CFBundleVersion: "40"
+        CFBundleShortVersionString: "7.6"
+        CFBundleVersion: "41"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -63,6 +63,7 @@ targets:
           - -lc++
           - -lsqlite3
         CLANG_CXX_LANGUAGE_STANDARD: c++17
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: VoiceKeyboard
         embed: true
@@ -79,8 +80,8 @@ targets:
       properties:
         CFBundleDisplayName: 语音键盘
         CFBundleName: VoiceKeyboard
-        CFBundleShortVersionString: "7.5"
-        CFBundleVersion: "40"
+        CFBundleShortVersionString: "7.6"
+        CFBundleVersion: "41"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController

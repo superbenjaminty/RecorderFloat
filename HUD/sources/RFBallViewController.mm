@@ -415,7 +415,7 @@ static const CGFloat kBallSize = 62.0;
             [self uploadRecording:path];
         } else {
             RFHudLog(@"长按 -> HUD 停止但没有文件");
-            [[RFLocalAPI shared] setPhase:@"err" reply:@""];
+            [[RFLocalAPI shared] setPhase:@"err local" reply:@"停止后没有拿到录音文件"];
             [self applyState:@"err"];
         }
         return;
@@ -464,10 +464,18 @@ static const CGFloat kBallSize = 62.0;
                     }
                 });
             } else {
-                RFHudLog([NSString stringWithFormat:@"HUD 转写失败：%@", err ?: @"未知"]);
-                [[RFLocalAPI shared] setPhase:@"err" reply:@""];
-                RFPostStatus(@"err 转写失败");
+                // v7.6：失败原因不再拍平成"转写失败"。
+                // 码（offline/unreach/timeout/auth/server/…）进 phase，键盘据此分档；
+                // 原文进 reply 和状态文件，球的 caption 和键盘详情页都拿得到。
+                NSString *raw = err.length ? err : @"unknown|未知错误";
+                NSRange bar = [raw rangeOfString:@"|"];
+                NSString *code = bar.location == NSNotFound ? @"unknown" : [raw substringToIndex:bar.location];
+                NSString *human = bar.location == NSNotFound ? raw : [raw substringFromIndex:bar.location + 1];
+                RFHudLog([NSString stringWithFormat:@"HUD 转写失败 %@：%@", code, human]);
+                [[RFLocalAPI shared] setPhase:[NSString stringWithFormat:@"err %@", code] reply:human];
+                RFPostStatus([NSString stringWithFormat:@"err %@", human]);
                 [me applyState:@"err"];
+                [me flashHint:human keep:3.0];
             }
         });
     });

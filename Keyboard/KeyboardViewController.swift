@@ -11,15 +11,16 @@ import UIKit
 ///   ┌──────────┐  ┌─┐┌─┐┌─┐┌─┐
 ///   │ 🎤 说话   │  │，││。││？││！│
 ///   └──────────┘  └─┘└─┘└─┘└─┘
-///   ┌─┐┌──┐┌──┐┌────┐┌──┐┌─┐
-///   │🌐││⌫ ││清空││空格 ││换行││⌄│
-///   └─┘└──┘└──┘└────┘└──┘└─┘
+///   ┌──┐┌──┐┌────┐┌──┐┌─┐
+///   │⌫ ││清空││空格 ││换行││⌄│
+///   └──┘└──┘└────┘└──┘└─┘
+/// 切换输入法用系统自己画在最左下角的地球键，这里不再重复画。
 final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedback {
 
     // MARK: - 麦克风状态
 
     private enum MicState {
-        case idle, offline, starting, recording, uploading, inserted, failed, noAccess
+        case idle, offline, starting, recording, uploading, inserted, failed, taken, noAccess
     }
 
     private var micState: MicState = .offline {
@@ -29,15 +30,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private var pendingText: String = ""
     private var lastInsertAt = Date.distantPast
 
+    /// 失败时的短标题（写进麦克风胶囊）和完整原因（点一下弹出来）
+    private var failTitle = ""
+    private var failDetail = ""
+
     private var hudUp = false
     private var recording = false
     private var busy = false
     private var repeatTimer: Timer?
-    private var globeLongFired = false
     private let hud = HUDClient()
 
     private let micButton = UIButton(type: .system)
-    private let globeButton = GlobeButton()
 
     var enableInputClicksWhenVisible: Bool { true }
 
@@ -125,25 +128,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         topRow.alignment = .fill
         micButton.widthAnchor.constraint(equalToConstant: 104).isActive = true
 
-        globeButton.setTitle("🌐", for: .normal)
-        globeButton.titleLabel?.font = .systemFont(ofSize: 16)
-        globeButton.backgroundColor = .tertiarySystemFill
-        globeButton.layer.cornerRadius = 7
-        globeButton.layer.cornerCurve = .continuous
-        globeButton.addTarget(self, action: #selector(tappedGlobe), for: .touchUpInside)
-        globeButton.onLongPress = { [weak self] event in
-            guard let self = self else { return }
-            self.globeLongFired = true
-            UIDevice.current.playInputClick()
-            if let event = event {
-                self.handleInputModeList(from: self.globeButton, with: event)
-            } else {
-                self.advanceToNextInputMode()
-            }
-        }
-        globeButton.translatesAutoresizingMaskIntoConstraints = false
-        globeButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
-
         let backspace = plainKey("⌫")
         backspace.addTarget(self, action: #selector(backspaceDown), for: .touchDown)
         backspace.addTarget(self, action: #selector(backspaceUp),
@@ -172,7 +156,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         ret.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.18).isActive = true
         dismiss.widthAnchor.constraint(equalTo: keysStack.widthAnchor, multiplier: 0.14).isActive = true
 
-        let bottomRow = UIStackView(arrangedSubviews: [globeButton, keysStack])
+        // v7.6：不再自绘地球。系统键盘已经在屏幕最左下角给了切换键（图上那个大地球），
+        // 我们只需要 needsInputModeSwitchKey = true，别再画第二个。
+        let bottomRow = UIStackView(arrangedSubviews: [keysStack])
         bottomRow.axis = .horizontal
         bottomRow.spacing = 4
         bottomRow.alignment = .fill
@@ -207,7 +193,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             cfg.baseForegroundColor = .white
         case .offline:
             cfg.image = UIImage(systemName: "mic.slash.fill", withConfiguration: symbol)
-            cfg.title = "连不上"
+            cfg.title = "无服务"
             cfg.baseBackgroundColor = .systemGray3
             cfg.baseForegroundColor = .white
         case .starting:
@@ -232,8 +218,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             cfg.baseForegroundColor = .white
         case .failed:
             cfg.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: symbol)
-            cfg.title = "没成功"
+            cfg.title = failTitle.isEmpty ? "没成功" : failTitle
             cfg.baseBackgroundColor = UIColor(red: 0.95, green: 0.55, blue: 0.10, alpha: 1)
+            cfg.baseForegroundColor = .white
+        case .taken:
+            cfg.image = UIImage(systemName: "tray.and.arrow.down.fill", withConfiguration: symbol)
+            cfg.title = "已取走"
+            cfg.baseBackgroundColor = .systemGray3
             cfg.baseForegroundColor = .white
         case .noAccess:
             cfg.image = UIImage(systemName: "lock.fill", withConfiguration: symbol)
@@ -253,6 +244,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
         let reply = await hud.get("/ping", timeout: 1.2)
         hudUp = (reply == "recorderfloat")
+        if !hudUp {
+            failTitle = "无服务"
+            failDetail = "连不上本机的语音服务（127.0.0.1:8765）。\n打开一次「语音键盘」App 把服务拉起来就行，手机重启后也需要重新打开。"
+        }
         micState = hudUp ? .idle : .offline
     }
 
@@ -263,6 +258,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         guard !busy else { return }
         guard hasFullAccess else {
             micState = .noAccess
+            return
+        }
+        // 失败态下点一下先看原因（里面带「重试」），不然用户只看到一个三角感叹号
+        if micState == .failed || micState == .taken {
+            showFailure()
             return
         }
         if recording {
@@ -279,6 +279,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         guard reply != nil else {
             busy = false
             hudUp = false
+            failTitle = "无服务"
+            failDetail = "连不上本机的语音服务（127.0.0.1:8765）。\n打开一次「语音键盘」App 把服务拉起来。"
             micState = .offline
             return
         }
@@ -298,6 +300,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             micState = .recording
         } else {
             recording = false
+            failTitle = "开麦失败"
+            failDetail = "服务在，但麦克风没打开（多半是权限或上一轮没退干净）。\n点「重试」，还不行就去 App 里重新拉起服务。"
             micState = .failed
             _ = await hud.get("/stop", timeout: 2)
         }
@@ -313,12 +317,76 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         busy = false
 
         let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            // 空返回：没听到 / 网关失败 / 已被快捷指令先取走，统一显示失败
-            micState = .failed
+        if trimmed.isEmpty {
+            // 空返回有三种可能，分别说清楚，别再一律「没成功」
+            let status = (await hud.get("/status", timeout: 1)) ?? ""
+            let detail = ((await hud.get("/last", timeout: 1)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if status.hasPrefix("err") {
+                let code = status.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                let mapped = failureText(for: code)
+                failTitle = mapped.0
+                failDetail = detail.isEmpty ? mapped.1 : detail
+                micState = .failed
+            } else if status == "done" {
+                failTitle = "已取走"
+                failDetail = "这次的结果被快捷指令那边取走了，这边不再重复插入。"
+                micState = .taken
+            } else {
+                failTitle = "超时"
+                failDetail = "网关 30 秒没返回结果，可能网络很慢或网关卡住了。"
+                micState = .failed
+            }
             return
         }
         deliver(trimmed)
+    }
+
+    // MARK: - 失败说明
+
+    /// 网关失败码 → (胶囊短标题, 拿不到原文时的兜底说明)
+    private func failureText(for code: String) -> (String, String) {
+        switch code {
+        case "offline":
+            return ("没网", "手机当前没有网络（飞行模式，或 Wi-Fi 和蜂窝都断了）。")
+        case "unreach", "dns", "net":
+            return ("连不上", "连不上网关 192.168.1.253:8080。\n不在同一个局域网，或者网关那台机器没开机，都是这个结果。")
+        case "ats":
+            return ("被拦了", "系统 ATS 拦下了这次明文请求（-1022）。地址要换成 HTTPS，或者直接用 IP 访问。")
+        case "timeout":
+            return ("超时", "请求网关超时。局域网里一般不会，多半是网关那台机器卡住了。")
+        case "auth":
+            return ("密钥错", "网关要求 API key（401/403）。\n去 App 里把 token 填成网关的 DICTION_GATEWAY_KEY。")
+        case "notfound":
+            return ("地址错", "网关上没有这个接口（404），检查地址是不是指向了别的服务。")
+        case "toobig":
+            return ("太大", "录音文件超过网关允许的大小（413）。")
+        case "badreq":
+            return ("参数错", "网关拒绝了这个请求（422），多半是音频格式不对。")
+        case "server":
+            return ("网关错", "网关内部出错（5xx），通常是 ASR 那侧挂了或内存不够。")
+        case "empty":
+            return ("没听到", "网关回了空结果：可能没录到声音，或者这段没识别出内容。")
+        case "local":
+            return ("本地错", "本地这侧的问题：录音文件没写出来，或者网关地址没配置。")
+        default:
+            return ("没成功", "未知原因，详细信息在 App 的日志里。")
+        }
+    }
+
+    private func showFailure() {
+        let alert = UIAlertController(title: failTitle.isEmpty ? "没成功" : failTitle,
+                                      message: failDetail.isEmpty ? "没有更多信息。" : failDetail,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            self.failTitle = ""
+            self.failDetail = ""
+            self.micState = self.hudUp ? .idle : .offline
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.tappedMic() }
+        })
+        alert.addAction(UIAlertAction(title: "好", style: .cancel))
+        present(alert, animated: true)
     }
 
     // MARK: - 上屏
@@ -398,14 +466,6 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         textDocumentProxy.insertText("\n")
     }
 
-    @objc private func tappedGlobe() {
-        UIDevice.current.playInputClick()
-        if globeLongFired {
-            globeLongFired = false
-            return
-        }
-        advanceToNextInputMode()
-    }
 
     @objc private func tappedDismiss() {
         UIDevice.current.playInputClick()
@@ -468,34 +528,6 @@ private final class PunctButton: UIButton {
     var alt: String = ""
     override var isHighlighted: Bool {
         didSet { backgroundColor = isHighlighted ? .quaternaryLabel : .tertiarySystemFill }
-    }
-}
-
-/// 地球键：短按切下一个，长按弹输入法列表（要拿到原始 UIEvent）
-private final class GlobeButton: UIButton {
-
-    var onLongPress: ((UIEvent?) -> Void)?
-    private var timer: Timer?
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesBegan(touches, with: event)
-        timer?.invalidate()
-        let ev = event
-        timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
-            self?.onLongPress?(ev)
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        timer?.invalidate()
-        timer = nil
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesCancelled(touches, with: event)
-        timer?.invalidate()
-        timer = nil
     }
 }
 
