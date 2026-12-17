@@ -132,13 +132,26 @@ static const CGFloat kBallSize = 62.0;
     });
 
     // 心跳：让 App 能判断"球还活着"，同时不再用 proc_pidpath（普通用户查不了 root 进程）
+    // 心跳本身不能停（App 靠它判断球还在），但"存活"日志别刷屏：
+    // 状态一变立刻记一条，其余每 10 分钟报一次平安。旧版是固定 30 秒一条，
+    // 挂一天就多出近三千行废话，翻日志时真正有用的那几行被埋掉。
     static int beat = 0;
+    __block NSString *loggedState = @"";
+    __block NSTimeInterval lastAliveLog = 0;
+    NSTimeInterval startedAt = [[NSDate date] timeIntervalSince1970];
     RFPostHUDHeartbeat();
     [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
         RFPostHUDHeartbeat();
         beat++;
-        if (beat % 15 == 0) {
-            RFHudLog([NSString stringWithFormat:@"HUD 存活 pid=%d 第%d拍 state=%@", getpid(), beat, self->_state]);
+        NSString *st = weakSelf->_state ?: @"";
+        NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+        BOOL changed = ![st isEqualToString:loggedState];
+        BOOL due = (now - lastAliveLog) >= 600;
+        if (changed || due) {
+            RFHudLog([NSString stringWithFormat:@"HUD 存活 pid=%d 状态=%@ 已运行 %.0f 分钟",
+                      getpid(), st, (now - startedAt) / 60.0]);
+            loggedState = st;
+            lastAliveLog = now;
         }
     }];
 

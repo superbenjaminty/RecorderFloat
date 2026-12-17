@@ -82,6 +82,38 @@ NSString *RFReadStatus(void)
     return s.length ? s : @"idle";
 }
 
+static const off_t kRFLogMax  = 256 * 1024;
+static const off_t kRFLogKeep = 96 * 1024;
+
+/// 日志超过 256KB 就截断，只留最近 96KB。
+/// 不这么做的话，心跳那一条条"存活"会把文件慢慢撑到几十兆，翻日志时根本没法看。
+static void RFTrimLogIfNeeded(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_size <= kRFLogMax) return;
+
+    FILE *r = fopen(path, "r");
+    if (!r) return;
+    if (fseeko(r, st.st_size - kRFLogKeep, SEEK_SET) != 0) { fclose(r); return; }
+    NSMutableData *tail = [NSMutableData dataWithCapacity:(NSUInteger)kRFLogKeep];
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), r)) > 0) [tail appendBytes:buf length:n];
+    fclose(r);
+
+    // 起始位置可能正好切在一行中间，从第一个换行之后开始留
+    const char *bytes = (const char *)tail.bytes;
+    NSUInteger off = 0;
+    while (off < tail.length && bytes[off] != '\n') off++;
+    if (off < tail.length) off++;
+    if (off >= tail.length) return;
+
+    NSMutableData *out = [NSMutableData data];
+    [out appendData:[@"------ 日志超过 256KB 已裁剪，只保留最近一段 ------\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    [out appendBytes:bytes + off length:tail.length - off];
+    [out writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
+}
+
 void RFHudLog(NSString *msg)
 {
     static NSDateFormatter *df = nil;
@@ -93,6 +125,7 @@ void RFHudLog(NSString *msg)
     NSString *body = [msg hasPrefix:@"HUD "] ? msg : [@"HUD " stringByAppendingString:msg];
     NSString *line = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], body];
     NSString *path = @"/var/mobile/Library/Caches/com.recorderfloat.app.log";
+    RFTrimLogIfNeeded(path.fileSystemRepresentation);   // 先裁剪，再追加
     FILE *f = fopen(path.fileSystemRepresentation, "a");
     if (!f) return;
     fputs(line.UTF8String, f);
